@@ -8,8 +8,10 @@ import type { Pool } from 'pg';
 import { authRoutes, createAuth } from './auth.ts';
 import type { Config } from './config.ts';
 import { databaseReady } from './database.ts';
-import { registeredGames } from './games.ts';
+import type { GameSummary } from '../shared/platform.ts';
+import { createGameCatalog, gameRoutes, registeredGames } from './games.ts';
 import { profileRoutes } from './profile.ts';
+import { roomRoutes } from './room-routes.ts';
 import { HttpError } from './schemas.ts';
 import { createMailer, settingsRoutes } from './settings.ts';
 import type { MailDelivery } from './settings.ts';
@@ -19,9 +21,15 @@ interface AppOptions {
   pool: Pool;
   logger?: boolean;
   deliverMail?: MailDelivery;
+  gameModules?: readonly GameSummary[];
+  webRoot?: URL;
 }
 
-export async function createApp({ config, pool, logger = false, deliverMail }: AppOptions) {
+export async function createApp({
+  config, pool, logger = false, deliverMail, gameModules = registeredGames,
+  webRoot = new URL('../web/', import.meta.url),
+}: AppOptions) {
+  const catalog = await createGameCatalog(pool, gameModules);
   const app = Fastify({
     logger,
     logController: new Fastify.LogController({ disableRequestLogging: true }),
@@ -64,18 +72,17 @@ export async function createApp({ config, pool, logger = false, deliverMail }: A
     const ready = await databaseReady(pool).catch(() => false);
     return reply.code(ready ? 200 : 503).send({ status: ready ? 'ok' : 'unavailable' });
   });
-  app.get('/api/games', async () => ({ games: registeredGames }));
-
   const auth = createAuth(pool, config);
   const sendMail = createMailer(pool, config.encryptionKey, deliverMail);
   authRoutes(app, pool, config, auth, sendMail);
   profileRoutes(app, pool, auth);
   settingsRoutes(app, pool, config, auth, sendMail);
+  gameRoutes(app, catalog, auth);
+  roomRoutes(app, pool, auth, catalog);
 
   if (config.production) {
-    const web = new URL('../web/', import.meta.url);
-    const index = await readFile(new URL('index.html', web), 'utf8');
-    await app.register(staticFiles, { root: fileURLToPath(new URL('assets/', web)), prefix: '/assets/', immutable: true, maxAge: '1y' });
+    const index = await readFile(new URL('index.html', webRoot), 'utf8');
+    await app.register(staticFiles, { root: fileURLToPath(new URL('assets/', webRoot)), prefix: '/assets/', immutable: true, maxAge: '1y' });
     app.get('/', async (_request, reply) => reply.header('cache-control', 'no-cache').type('text/html; charset=utf-8').send(index));
   }
 

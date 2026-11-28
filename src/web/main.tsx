@@ -1,17 +1,27 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { GameSummary, Player, Session } from '../shared/platform.ts';
+import type { GameSummary, Player, PublicRoom, Session } from '../shared/platform.ts';
 import { AdminPage } from './admin.tsx';
 import { AccountPage, AuthPage, ResultsPage, authViews } from './account.tsx';
 import type { AuthView } from './account.tsx';
 import { api, useQuery, useTask } from './api.ts';
 import { Feedback } from './components.tsx';
+import { CreateRoomPage, InvitePage, RoomPage, roomUrl } from './rooms.tsx';
+import brandMark from './assets/VanillaClub.png';
 import lobbyTable from './assets/lobby-table.webp';
 import './styles.css';
 
 function Lobby({ player, canStart, onPlayer }: { player: Player | null; canStart: boolean; onPlayer: (player: Player | null) => void }) {
   const games = useQuery<{ games: GameSummary[] }>('/games');
+  const publicRooms = useQuery<{ rooms: PublicRoom[] }>('/rooms');
   const task = useTask();
+  const joinTask = useTask();
+  const matchTask = useTask();
+  const defaults = games.data?.games.filter((game) => game.default) ?? [];
+  async function joinRoom(path: string, input: object) {
+    const room = await api<{ id: string }>(path, 'POST', input);
+    location.assign(roomUrl(room.id));
+  }
   return <div className="lobby">
     <section className="hero" aria-labelledby="lobby-heading">
       <div className="hero-copy">
@@ -29,19 +39,37 @@ function Lobby({ player, canStart, onPlayer }: { player: Player | null; canStart
       <img className="table-art" src={lobbyTable} alt="" width={720} height={480} />
     </section>
     <section className="game-section" aria-labelledby="games-heading">
-      <h2 id="games-heading">游戏</h2>
+      <div className="section-heading game-heading">
+        <h2 id="games-heading">游戏</h2>
+        {defaults.length > 0 && <a href="/?view=invite">使用邀请码</a>}
+      </div>
       <div className="panel listing">
         <Feedback error={games.error} />
+        <Feedback error={matchTask.error} />
         {!games.data && !games.error && <p role="status">正在加载游戏目录…</p>}
-        {games.data?.games.length === 0 && <p>还没有开放的游戏。</p>}
-        {games.data && games.data.games.length > 0 && <ul className="game-list">
-          {games.data.games.map((game) => <li key={game.id}><strong>{game.name}</strong><span>{game.minPlayers}–{game.maxPlayers} 人</span></li>)}
+        {games.data && defaults.length === 0 && <p>还没有开放的游戏。</p>}
+        {defaults.length > 0 && <ul className="game-list">
+          {defaults.map((game) => <li key={game.id}>
+            <div><strong>{game.name}</strong><p className="description">{game.minPlayers}–{game.maxPlayers} 人</p></div>
+            {player && <div className="room-actions">
+              <a className="primary" href={`/?view=create&game=${encodeURIComponent(game.id)}`}>创建房间</a>
+              <button className="soft-button" type="button" disabled={matchTask.busy} onClick={() => void matchTask.run(() => joinRoom('/match', { gameId: game.id }))}>快速匹配</button>
+            </div>}
+          </li>)}
         </ul>}
       </div>
     </section>
     <section className="room-section panel listing" aria-labelledby="rooms-heading">
       <h2 id="rooms-heading">公开房间</h2>
-      <p>当前没有等待加入的公开房间。</p>
+      <Feedback error={publicRooms.error || joinTask.error} />
+      {!publicRooms.data && !publicRooms.error && <p role="status">正在读取公开房间…</p>}
+      {publicRooms.data?.rooms.length === 0 && <p>当前没有等待加入的公开房间。</p>}
+      {Boolean(publicRooms.data?.rooms.length) && <ul className="game-list lobby-rooms">
+        {publicRooms.data?.rooms.map((room) => <li key={room.id}>
+          <div><strong>{room.name}</strong><p className="description">{room.game.name}（{room.occupied} / {room.capacity} 人）</p></div>
+          {player && <button className="soft-button" type="button" disabled={joinTask.busy} onClick={() => void joinTask.run(() => joinRoom(`/rooms/${room.id}/join`, {}))}>加入</button>}
+        </li>)}
+      </ul>}
     </section>
   </div>;
 }
@@ -60,6 +88,9 @@ function App() {
   let content;
   if (view === 'results') content = <ResultsPage playerId={resultPlayer} />;
   else if (view === 'admin') content = <AdminPage player={player} loading={loading} />;
+  else if (view === 'create') content = <CreateRoomPage gameId={params.get('game') ?? ''} player={player} loading={loading} />;
+  else if (view === 'invite') content = <InvitePage player={player} loading={loading} onPlayer={onPlayer} />;
+  else if (view === 'room') content = <RoomPage id={params.get('id') ?? ''} player={player} />;
   else if (view === 'account') content = loading
     ? <p className="page" role="status">正在读取账户…</p>
     : player ? <AccountPage player={player} onPlayer={onPlayer} /> : <AuthPage view="login" />;
@@ -70,7 +101,9 @@ function App() {
     <a href="#main" className="skip-link">跳到主要内容</a>
     <header className="site-header">
       <div className="header-inner">
-        <a href="/" className="brand" aria-label="VanillaGame 大厅"><span className="brand-mark" aria-hidden="true" />VanillaGame</a>
+        <a href="/" className="brand" aria-label="VanillaGame 大厅">
+          <img className="brand-mark" src={brandMark} alt="" width={28} height={28} />VanillaGame
+        </a>
         <nav aria-label="主要导航">
           <a className="account-link" aria-current={view === 'account' ? 'page' : undefined} href="/?view=account">
             <span className="account-icon" aria-hidden="true" /><span>账户</span>

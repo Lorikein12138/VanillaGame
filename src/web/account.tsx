@@ -15,7 +15,7 @@ const authCopy = {
   reset: { heading: '重设密码', intro: '设置新的密码后，其他设备需重新登录。', action: '保存新密码' },
 };
 
-export function AuthPage({ view, player }: { view: AuthView; player?: Player | null }) {
+export function AuthPage({ view, player, onLogin }: { view: AuthView; player?: Player | null; onLogin?: (player: Player | null) => void }) {
   const task = useTask();
   const copy = authCopy[view];
   const linkForm = view === 'verify' || view === 'reset';
@@ -44,9 +44,12 @@ export function AuthPage({ view, player }: { view: AuthView; player?: Player | n
           await api('/auth/verify-email', 'POST', { token, password });
           location.replace('/?view=account');
           return;
-        case 'login':
-          await api('/auth/login', 'POST', { email, password });
-          location.replace('/?view=account');
+        case 'login': {
+          const session = await api<Session>('/auth/login', 'POST', { email, password });
+          if (onLogin) onLogin(session.player);
+          else location.replace('/?view=account');
+          return;
+        }
       }
     });
   }

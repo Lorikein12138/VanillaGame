@@ -5,7 +5,14 @@ import { fixtureAdmin, fixtureGame, startRoomFixture } from '../fixtures/rooms.t
 let fixture: Awaited<ReturnType<typeof startRoomFixture>>;
 
 test.beforeEach(async () => { fixture = await startRoomFixture(true); });
-test.afterEach(async () => { await fixture?.close(); });
+test.afterEach(async ({ context }) => {
+  try {
+    // End the browser's SSE and HTTP connections before shutting down Fastify.
+    await context.close();
+  } finally {
+    await fixture?.close();
+  }
+});
 
 async function expectWithinViewport(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()!.width);

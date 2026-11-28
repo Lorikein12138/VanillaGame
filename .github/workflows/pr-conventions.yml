@@ -1,0 +1,73 @@
+name: PR 规范检查
+
+# 标题和目标分支变更后重新检查整个 PR。
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-conventions-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-conventions:
+    name: pr-conventions
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 检查分支名、PR 标题与 commit
+        env:
+          BRANCH: ${{ github.head_ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: python
+        run: |
+          import os
+          import re
+          import subprocess
+          import sys
+
+          TYPES = "feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert"
+          BRANCH_RE = re.compile(rf"({TYPES})/[a-z0-9][a-z0-9._-]*")
+          TITLE_RE = re.compile(rf"({TYPES})\([^()\s]+\): (\S.*)")
+          HAN_RE = re.compile(r"[一-鿿]")
+          errors = []
+
+          def check_title(label, title):
+              match = TITLE_RE.fullmatch(title)
+              if not match:
+                  errors.append(f"{label}不符合「类型(范围): 中文描述」：{title}")
+              elif not HAN_RE.search(match.group(2)):
+                  errors.append(f"{label}的描述里没有中文：{title}")
+
+          branch = os.environ["BRANCH"]
+          if not BRANCH_RE.fullmatch(branch):
+              errors.append(f"分支名不符合「类型/小写描述」：{branch}")
+          check_title("PR 标题", os.environ["PR_TITLE"])
+
+          log = subprocess.run(
+              ["git", "log", "-z", "--format=%h%x00%s%x00%b",
+               f"{os.environ['BASE_SHA']}..{os.environ['HEAD_SHA']}"],
+              check=True, capture_output=True, text=True, encoding="utf-8",
+          ).stdout
+          fields = iter(log.split("\x00")[:-1])
+          for sha, subject, body in zip(fields, fields, fields, strict=True):
+              check_title(f"commit {sha} 的标题", subject)
+              if body.strip():
+                  errors.append(f"commit {sha} 只能写标题，不能有正文")
+
+          for error in errors:
+              escaped = error.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error::{escaped}")
+          if errors:
+              sys.exit(1)
+          print("分支名、PR 标题和所有 commit 均符合规范")

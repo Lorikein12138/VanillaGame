@@ -1,8 +1,9 @@
 import type { FormEvent } from 'react';
 import { limits } from '../shared/platform.ts';
-import type { Player, Result, Results, Session } from '../shared/platform.ts';
+import type { Player, Results, Session } from '../shared/platform.ts';
 import { api, field, useQuery, useTask } from './api.ts';
 import { Feedback, Page } from './components.tsx';
+import { localResults, mergeResults, outcomeLabels } from './results.ts';
 
 export const authViews = ['login', 'register', 'verify', 'forgot', 'reset'] as const;
 export type AuthView = typeof authViews[number];
@@ -86,7 +87,6 @@ export function AuthPage({ view, player, onLogin }: { view: AuthView; player?: P
   </Page>;
 }
 
-const outcomeLabels: Record<Result['outcome'], string> = { win: '胜利', loss: '落败', draw: '平局', completed: '已完成' };
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 
 function ResultPanel({ data, error }: { data?: Results; error?: string }) {
@@ -111,6 +111,10 @@ export function ResultsPage({ playerId }: { playerId: string }) {
 
 export function AccountPage({ player, onPlayer }: { player: Player; onPlayer: (player: Player | null) => void }) {
   const results = useQuery<Results>('/me/results');
+  const local = localResults(player.id);
+  const visibleResults = results.data || local.length
+    ? { displayName: player.displayName, results: mergeResults(results.data?.results ?? [], local) }
+    : undefined;
   const task = useTask();
   const logout = useTask();
   const isAccount = player.kind === 'account';
@@ -155,7 +159,7 @@ export function AccountPage({ player, onPlayer }: { player: Player; onPlayer: (p
           <h2 id="results-heading">我的战绩</h2>
           {isAccount && player.resultsPublic && <a href={`/?view=results&player=${player.id}`}>公开战绩页</a>}
         </div>
-        <ResultPanel {...results} />
+        <ResultPanel data={visibleResults} error={results.error} />
       </section>
     </div>
   </Page>;

@@ -56,11 +56,35 @@ export interface RoomView {
   capacity: number;
   visibility: RoomVisibility;
   hostId: string;
+  viewerId: string;
   status: 'waiting' | 'started';
   revision: number;
   generation: number;
   members: RoomMember[];
+  match?: MatchView;
 }
+
+export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+
+export interface MatchAction {
+  id: string;
+  label: string;
+  move: JsonValue;
+}
+
+export interface GameView {
+  summary: string;
+  actions: MatchAction[];
+  details?: JsonValue;
+}
+
+export type MatchView = { id: string; status: 'active'; view: GameView } | {
+  id: string;
+  status: 'finished';
+  view: GameView;
+  result: Result;
+  recordLocally: boolean;
+};
 
 export interface SmtpSettings {
   enabled: boolean;
@@ -79,12 +103,14 @@ export interface PlatformSettings {
   smtp: SmtpSettings & { passwordConfigured: boolean };
 }
 
+export const resultOutcomes = ['win', 'loss', 'draw', 'completed'] as const;
+
 export interface Result {
   matchId: string;
   gameId: string;
   gameName: string;
   finishedAt: string;
-  outcome: 'win' | 'loss' | 'draw' | 'completed';
+  outcome: typeof resultOutcomes[number];
 }
 
 export interface Results {

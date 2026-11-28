@@ -14,15 +14,7 @@ jobs:
   repository:
     name: repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      COMPOSE_PROJECT_NAME: vanillagame-ci
-      APP_PORT: 13000
-      POSTGRES_PORT: 15432
-      PUBLIC_URL: http://127.0.0.1:13000
-      TEST_DATABASE_URL: postgres://vanillagame:vanillagame-local@127.0.0.1:15432/vanillagame
-      ADMIN_EMAIL: ci-admin@example.com
-      ADMIN_PASSWORD: ci-admin-fixture-only
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,26 +47,156 @@ jobs:
             exit 1
           fi
 
+  static-checks:
+    name: static-checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
           cache: npm
 
-      - name: 检查、测试和构建 TypeScript
+      - name: 检查代码、类型与构建产物
         run: |
           npm ci
           npm run lint
           npm run typecheck
-          npm test
           npm run build
+
+  unit-tests:
+    name: unit-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: 运行单元测试
+        run: npm test
+
+  integration-tests:
+    name: integration-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TEST_DATABASE_URL: postgres://vanillagame:vanillagame-local@127.0.0.1:15432/vanillagame
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_DB: vanillagame
+          POSTGRES_USER: vanillagame
+          POSTGRES_PASSWORD: vanillagame-local
+        ports:
+          - 15432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U vanillagame -d vanillagame"
+          --health-interval 2s --health-timeout 4s --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      - name: 运行 PostgreSQL 集成测试
+        run: npm run test:integration
+
+  browser-tests:
+    name: browser-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PUBLIC_URL: http://127.0.0.1:13000
+      PORT: 13000
+      DATABASE_URL: postgres://vanillagame:vanillagame-local@127.0.0.1:15432/vanillagame
+      TEST_DATABASE_URL: postgres://vanillagame:vanillagame-local@127.0.0.1:15432/vanillagame
+      ADMIN_EMAIL: ci-admin@example.com
+      ADMIN_PASSWORD: ci-admin-fixture-only
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_DB: vanillagame
+          POSTGRES_USER: vanillagame
+          POSTGRES_PASSWORD: vanillagame-local
+        ports:
+          - 15432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U vanillagame -d vanillagame"
+          --health-interval 2s --health-timeout 4s --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+
+      - name: 验证桌面和移动浏览器操作
+        env:
+          NODE_ENV: production
+          BROWSER_BASE_URL: ${{ env.PUBLIC_URL }}
+          BROWSER_ADMIN_EMAIL: ${{ env.ADMIN_EMAIL }}
+          BROWSER_ADMIN_PASSWORD: ${{ env.ADMIN_PASSWORD }}
+        run: |
+          log="$RUNNER_TEMP/vanillagame-browser.log"
+          node dist/server/index.js > "$log" 2>&1 &
+          server_pid=$!
+          cleanup() {
+            kill "$server_pid" 2>/dev/null || true
+            wait "$server_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for attempt in {1..30}; do
+            if curl --fail --silent --max-time 1 "$PUBLIC_URL/api/health" > /dev/null; then
+              break
+            fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          if ! curl --fail-with-body --silent --show-error --max-time 3 "$PUBLIC_URL/api/health"; then
+            cat "$log"
+            exit 1
+          fi
+          npm run test:browser
+
+  docker-smoke:
+    name: docker-smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      COMPOSE_PROJECT_NAME: vanillagame-ci
+      APP_PORT: 13000
+      POSTGRES_PORT: 15432
+      PUBLIC_URL: http://127.0.0.1:13000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: 启动隔离的 Docker Compose 服务
         run: |
           docker compose config --quiet
           docker compose up -d --build --wait --wait-timeout 60
-
-      - name: 运行 PostgreSQL 集成测试
-        run: npm run test:integration
 
       - name: 检查同源部署和重启后的会话
         env:
@@ -83,21 +205,13 @@ jobs:
           curl --fail-with-body --silent --show-error "$PUBLIC_URL/api/health" | grep -q '"status":"ok"'
           curl --fail-with-body --silent --show-error "$PUBLIC_URL/" | grep -q 'VanillaGame'
           test "$(curl --fail-with-body --silent --show-error "$PUBLIC_URL/api/games")" = '{"games":[]}'
+          test "$(curl --fail-with-body --silent --show-error "$PUBLIC_URL/api/rooms")" = '{"rooms":[]}'
           before="$(curl --fail-with-body --silent --show-error -c "$COOKIE_JAR" \
             -H "Origin: $PUBLIC_URL" -H 'Content-Type: application/json' -d '{}' "$PUBLIC_URL/api/auth/guest")"
           docker compose stop app db
           docker compose up -d --wait --wait-timeout 60
           after="$(curl --fail-with-body --silent --show-error -b "$COOKIE_JAR" "$PUBLIC_URL/api/session")"
           test "$before" = "$after"
-
-      - name: 验证桌面和移动浏览器操作
-        env:
-          BROWSER_BASE_URL: ${{ env.PUBLIC_URL }}
-          BROWSER_ADMIN_EMAIL: ${{ env.ADMIN_EMAIL }}
-          BROWSER_ADMIN_PASSWORD: ${{ env.ADMIN_PASSWORD }}
-        run: |
-          npx playwright install --with-deps chromium
-          npm run test:browser
 
       - name: 清理 CI 服务
         if: always()

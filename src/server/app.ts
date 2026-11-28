@@ -8,7 +8,7 @@ import type { Pool } from 'pg';
 import { authRoutes, createAuth } from './auth.ts';
 import type { Config } from './config.ts';
 import { databaseReady } from './database.ts';
-import type { GameSummary } from '../shared/platform.ts';
+import type { GameModule } from './game-module.ts';
 import { createGameCatalog, gameRoutes, registeredGames } from './games.ts';
 import { profileRoutes } from './profile.ts';
 import { roomRoutes } from './room-routes.ts';
@@ -21,7 +21,7 @@ interface AppOptions {
   pool: Pool;
   logger?: boolean;
   deliverMail?: MailDelivery;
-  gameModules?: readonly GameSummary[];
+  gameModules?: readonly GameModule[];
   webRoot?: URL;
 }
 

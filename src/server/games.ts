@@ -3,9 +3,15 @@ import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import type { GameSummary } from '../shared/platform.ts';
 import type { Auth } from './auth.ts';
+import type { GameModule } from './game-module.ts';
 import { HttpError, parse } from './schemas.ts';
 
-export const registeredGames: readonly GameSummary[] = [];
+export const registeredGames: readonly GameModule[] = [];
+
+export function gameSummary(module: GameModule): GameSummary {
+  const { id, version, default: isDefault, name, minPlayers, maxPlayers } = module.summary;
+  return { id, version, default: isDefault, name, minPlayers, maxPlayers };
+}
 
 type Connection = Pool | PoolClient;
 
@@ -19,11 +25,13 @@ export function gameDisabled() {
   return new HttpError(409, 'GAME_DISABLED', '管理员已停用此游戏，房间现已关闭访问。');
 }
 
-export async function createGameCatalog(pool: Pool, modules: readonly GameSummary[]) {
-  const versions = new Map<string, Map<string, GameSummary>>();
-  const defaults = new Map<string, GameSummary>();
-  for (const game of modules) {
-    const existing = versions.get(game.id) ?? new Map<string, GameSummary>();
+export async function createGameCatalog(pool: Pool, modules: readonly GameModule[]) {
+  const versions = new Map<string, Map<string, GameModule>>();
+  const defaults = new Map<string, GameModule>();
+  const summaries = modules.map(gameSummary);
+  for (const module of modules) {
+    const game = module.summary;
+    const existing = versions.get(game.id) ?? new Map<string, GameModule>();
     if (!/^[a-z0-9][a-z0-9-]{0,119}$/.test(game.id) || !game.version || !game.name || existing.has(game.version)
       || !Number.isSafeInteger(game.minPlayers) || !Number.isSafeInteger(game.maxPlayers)
       || game.minPlayers < 1 || game.maxPlayers < game.minPlayers || game.maxPlayers > 2_147_483_647) {
@@ -31,9 +39,9 @@ export async function createGameCatalog(pool: Pool, modules: readonly GameSummar
     }
     if (game.default) {
       if (defaults.has(game.id)) throw new Error(`Multiple default versions for ${game.id}`);
-      defaults.set(game.id, game);
+      defaults.set(game.id, module);
     }
-    existing.set(game.version, game);
+    existing.set(game.version, module);
     versions.set(game.id, existing);
   }
   if (versions.size !== defaults.size) throw new Error('Each game needs a default version');
@@ -54,12 +62,12 @@ export async function createGameCatalog(pool: Pool, modules: readonly GameSummar
 
   async function list() {
     const enabled = await enabledGames();
-    return modules.map((game) => ({ ...game, enabled: enabled.has(game.id) }));
+    return summaries.map((game) => ({ ...game, enabled: enabled.has(game.id) }));
   }
 
   async function publicGames() {
     const enabled = await enabledGames();
-    return modules.filter((game) => enabled.has(game.id));
+    return summaries.filter((game) => enabled.has(game.id));
   }
 
   async function requireEnabled(connection: Connection, gameId: string, lock = false) {

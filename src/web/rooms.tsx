@@ -5,6 +5,7 @@ import type { GameSummary, Player, RoomView, RoomVisibility, Session } from '../
 import { AuthPage } from './account.tsx';
 import { ApiError, api, errorText, field, useQuery, useTask } from './api.ts';
 import { Dropdown, Feedback, Page } from './components.tsx';
+import { MatchPanel } from './matches.tsx';
 
 export const roomUrl = (id: string) => `/?view=room&id=${encodeURIComponent(id)}`;
 
@@ -232,6 +233,7 @@ export function RoomPage({ id, player }: { id: string; player: Player | null }) 
   const me = room?.members.find((member) => member.id === player?.id);
   const isHost = Boolean(me && room?.hostId === me.id);
   const waiting = room?.status === 'waiting';
+  const needsSetup = room?.status === 'started' && !room.match;
   const allReady = Boolean(room && room.members.length >= room.game.minPlayers && room.members.every((member) => member.id === room.hostId || member.ready));
 
   function run(action: string, input: object = {}) {
@@ -257,7 +259,7 @@ export function RoomPage({ id, player }: { id: string; player: Player | null }) 
             <span aria-label="已入座和总座位数">{room.members.length} / {room.capacity}</span>
           </header>
           {reconnecting && <p role="status">连接中断，正在重连…</p>}
-          <p className="room-status" role="status">{waiting ? '等候开局' : '已开局，座位已锁定。'}</p>
+          <p className="room-status" role="status">{waiting ? '等候开局' : needsSetup ? '座位已锁定，等待房主初始化对局。' : '已开局，座位已锁定。'}</p>
           <ul className="seat-list">
             {room.members.map((member) => <li key={member.id}>
               <div className="seat-description">
@@ -282,7 +284,9 @@ export function RoomPage({ id, player }: { id: string; player: Player | null }) 
               <button className="soft-button" type="button" disabled={task.busy} onClick={() => run('leave')}>离开房间</button>
             </div>
           </div>}
+          {needsSetup && isHost && <button className="primary" type="button" disabled={task.busy} onClick={() => run('start')}>初始化对局</button>}
         </section>
+        {room.match && room.viewerId === player?.id && <MatchPanel key={`${room.match.id}:${room.viewerId}`} room={room} match={room.match} update={update} />}
         {waiting && isHost && <section className="panel form-panel room-settings" aria-labelledby="room-settings">
           <h2 id="room-settings">房间设置</h2>
           <RoomSettings key={JSON.stringify([room.name, room.visibility, room.capacity])} game={room.game} room={room}

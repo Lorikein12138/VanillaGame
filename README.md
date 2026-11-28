@@ -40,6 +40,16 @@ npm run build
 
 ## 持续集成
 
-目标为 `master` 和 `feat/**` 的 Pull Request 都运行 `repository` 和 `pr-conventions`，支持以功能分支为基线的堆叠 PR。合并到 `master` 需要通过这两项检查。`repository` 检查 Git 差异及本地协作文件、代码 lint、类型、构建、单元及 PostgreSQL 集成测试、Docker Compose 启动与会话恢复，以及桌面和移动端交互。`pr-conventions` 校验分支、PR 标题和每个提交的格式。
+目标为 `master` 和 `feat/**` 的 Pull Request 按以下独立作业运行检查。合并到 `master` 需要通过全部作业。
+
+| 作业 | 验证内容 |
+| --- | --- |
+| `repository` | Git 差异、合并冲突标记和本地协作文件 |
+| `pr-conventions` | 分支名、PR 标题和逐条提交格式 |
+| `static-checks` | Lint、TypeScript 类型检查和应用构建 |
+| `unit-tests` | 单元测试 |
+| `integration-tests` | 独立 PostgreSQL 上的 API、状态与并发集成测试 |
+| `browser-tests` | 独立 PostgreSQL 与实际应用上的桌面和移动端交互 |
+| `docker-smoke` | Compose 构建、服务启动、健康检查和重启后会话恢复 |
 
 分支使用 `类型/小写描述`，PR 和提交标题使用 `类型(范围): 中文描述`，提交只写标题。新增可构建、可运行或可部署的功能时，在同一个 PR 更新对应 CI 检查。

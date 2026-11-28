@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 
 export class ApiError extends Error {
   readonly code: string;
+  readonly status: number;
 
-  constructor(message: string, code: string) {
+  constructor(message: string, code: string, status: number) {
     super(message);
     this.code = code;
+    this.status = status;
   }
 }
 
@@ -21,6 +23,7 @@ export async function api<T>(path: string, method = 'GET', body?: object, signal
     throw new ApiError(
       typeof error?.message === 'string' ? error.message : '请求失败，请稍后重试。',
       typeof error?.code === 'string' ? error.code : '',
+      response.status,
     );
   }
   return response.json();

@@ -14,6 +14,15 @@ jobs:
   repository:
     name: repository
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: vanillagame-ci
+      APP_PORT: 13000
+      POSTGRES_PORT: 15432
+      PUBLIC_URL: http://127.0.0.1:13000
+      TEST_DATABASE_URL: postgres://vanillagame:vanillagame-local@127.0.0.1:15432/vanillagame
+      ADMIN_EMAIL: ci-admin@example.com
+      ADMIN_PASSWORD: ci-admin-fixture-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,3 +54,51 @@ jobs:
             printf '本地协作文件已被 Git 跟踪\n%s\n' "$tracked_files"
             exit 1
           fi
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 检查、测试和构建 TypeScript
+        run: |
+          npm ci
+          npm run lint
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: 启动隔离的 Docker Compose 服务
+        run: |
+          docker compose config --quiet
+          docker compose up -d --build --wait --wait-timeout 60
+
+      - name: 运行 PostgreSQL 集成测试
+        run: npm run test:integration
+
+      - name: 检查同源部署和重启后的会话
+        env:
+          COOKIE_JAR: ${{ runner.temp }}/vanillagame-cookies.txt
+        run: |
+          curl --fail-with-body --silent --show-error "$PUBLIC_URL/api/health" | grep -q '"status":"ok"'
+          curl --fail-with-body --silent --show-error "$PUBLIC_URL/" | grep -q 'VanillaGame'
+          test "$(curl --fail-with-body --silent --show-error "$PUBLIC_URL/api/games")" = '{"games":[]}'
+          before="$(curl --fail-with-body --silent --show-error -c "$COOKIE_JAR" \
+            -H "Origin: $PUBLIC_URL" -H 'Content-Type: application/json' -d '{}' "$PUBLIC_URL/api/auth/guest")"
+          docker compose stop app db
+          docker compose up -d --wait --wait-timeout 60
+          after="$(curl --fail-with-body --silent --show-error -b "$COOKIE_JAR" "$PUBLIC_URL/api/session")"
+          test "$before" = "$after"
+
+      - name: 验证桌面和移动浏览器操作
+        env:
+          BROWSER_BASE_URL: ${{ env.PUBLIC_URL }}
+          BROWSER_ADMIN_EMAIL: ${{ env.ADMIN_EMAIL }}
+          BROWSER_ADMIN_PASSWORD: ${{ env.ADMIN_PASSWORD }}
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:browser
+
+      - name: 清理 CI 服务
+        if: always()
+        run: docker compose down --volumes --rmi local

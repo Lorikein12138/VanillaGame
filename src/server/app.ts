@@ -1,0 +1,83 @@
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import cookie from '@fastify/cookie';
+import rateLimit from '@fastify/rate-limit';
+import staticFiles from '@fastify/static';
+import Fastify from 'fastify';
+import type { Pool } from 'pg';
+import { authRoutes, createAuth } from './auth.ts';
+import type { Config } from './config.ts';
+import { databaseReady } from './database.ts';
+import { registeredGames } from './games.ts';
+import { profileRoutes } from './profile.ts';
+import { HttpError } from './schemas.ts';
+import { createMailer, settingsRoutes } from './settings.ts';
+import type { MailDelivery } from './settings.ts';
+
+interface AppOptions {
+  config: Config;
+  pool: Pool;
+  logger?: boolean;
+  deliverMail?: MailDelivery;
+}
+
+export async function createApp({ config, pool, logger = false, deliverMail }: AppOptions) {
+  const app = Fastify({
+    logger,
+    logController: new Fastify.LogController({ disableRequestLogging: true }),
+    trustProxy: config.trustedProxyHops ? (_address, hop) => hop < config.trustedProxyHops : false,
+    bodyLimit: 8192,
+  });
+  await app.register(cookie);
+  await app.register(rateLimit, { global: false });
+
+  app.addHook('onRequest', async (request, reply) => {
+    reply.headers({
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      'x-frame-options': 'DENY',
+      'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    });
+    if (!request.routeOptions.url?.startsWith('/api/') && !request.url.startsWith('/api/')) return;
+    reply.header('cache-control', 'no-store');
+    if (!['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method)) return;
+    if (request.headers.origin !== config.publicUrl.origin) {
+      throw new HttpError(403, 'INVALID_ORIGIN', '请求来源与当前站点不一致。');
+    }
+    const contentType = request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
+    if (contentType !== 'application/json') throw new HttpError(415, 'JSON_REQUIRED', '请求必须使用 JSON。');
+  });
+
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof HttpError) return reply.code(error.status).send({ code: error.code, message: error.message });
+    const fastifyError = error as { statusCode?: number; code?: string };
+    if (fastifyError.statusCode === 429) return reply.code(429).send({ code: 'RATE_LIMITED', message: '请求过于频繁，请稍后再试。' });
+    if (fastifyError.statusCode && fastifyError.statusCode < 500) {
+      return reply.code(fastifyError.statusCode).send({ code: 'INVALID_REQUEST', message: '无法处理此请求。' });
+    }
+    app.log.error('Unexpected request error');
+    return reply.code(500).send({ code: 'INTERNAL_ERROR', message: '服务暂时不可用，请稍后重试。' });
+  });
+
+  app.setNotFoundHandler((_request, reply) => reply.code(404).send({ code: 'NOT_FOUND', message: '未找到此页面或接口。' }));
+  app.get('/api/health', async (_request, reply) => {
+    const ready = await databaseReady(pool).catch(() => false);
+    return reply.code(ready ? 200 : 503).send({ status: ready ? 'ok' : 'unavailable' });
+  });
+  app.get('/api/games', async () => ({ games: registeredGames }));
+
+  const auth = createAuth(pool, config);
+  const sendMail = createMailer(pool, config.encryptionKey, deliverMail);
+  authRoutes(app, pool, config, auth, sendMail);
+  profileRoutes(app, pool, auth);
+  settingsRoutes(app, pool, config, auth, sendMail);
+
+  if (config.production) {
+    const web = new URL('../web/', import.meta.url);
+    const index = await readFile(new URL('index.html', web), 'utf8');
+    await app.register(staticFiles, { root: fileURLToPath(new URL('assets/', web)), prefix: '/assets/', immutable: true, maxAge: '1y' });
+    app.get('/', async (_request, reply) => reply.header('cache-control', 'no-cache').type('text/html; charset=utf-8').send(index));
+  }
+
+  return app;
+}

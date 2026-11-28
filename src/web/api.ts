@@ -1,14 +1,27 @@
 import { useEffect, useState } from 'react';
 
-export async function api<T>(path: string, method = 'GET', body?: object): Promise<T> {
+export class ApiError extends Error {
+  readonly code: string;
+
+  constructor(message: string, code: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export async function api<T>(path: string, method = 'GET', body?: object, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method,
+    signal,
     headers: body ? { 'content-type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
   if (!response.ok) {
     const error = await response.json().catch(() => null);
-    throw new Error(typeof error?.message === 'string' ? error.message : '请求失败，请稍后重试。');
+    throw new ApiError(
+      typeof error?.message === 'string' ? error.message : '请求失败，请稍后重试。',
+      typeof error?.code === 'string' ? error.code : '',
+    );
   }
   return response.json();
 }

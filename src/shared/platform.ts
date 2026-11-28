@@ -21,9 +21,45 @@ export interface Session {
 
 export interface GameSummary {
   id: string;
+  version: string;
+  default: boolean;
   name: string;
   minPlayers: number;
   maxPlayers: number;
+}
+
+export interface ManagedGame extends GameSummary {
+  enabled: boolean;
+}
+
+export type RoomVisibility = 'public' | 'private';
+
+export interface PublicRoom {
+  id: string;
+  name: string;
+  game: GameSummary;
+  capacity: number;
+  occupied: number;
+}
+
+export interface RoomMember {
+  id: string;
+  name: string;
+  seat: number;
+  ready: boolean;
+}
+
+export interface RoomView {
+  id: string;
+  name: string;
+  game: GameSummary;
+  capacity: number;
+  visibility: RoomVisibility;
+  hostId: string;
+  status: 'waiting' | 'started';
+  revision: number;
+  generation: number;
+  members: RoomMember[];
 }
 
 export interface SmtpSettings {

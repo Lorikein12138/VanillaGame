@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { limits } from '../shared/platform.ts';
-import type { PlatformSettings, Player, SmtpSettings } from '../shared/platform.ts';
+import type { ManagedGame, PlatformSettings, Player, SmtpSettings } from '../shared/platform.ts';
 import { api, field, useQuery, useTask } from './api.ts';
 import { Dropdown, Feedback, Page } from './components.tsx';
 
@@ -23,7 +23,7 @@ function PermissionForm({ settings }: { settings: PlatformSettings }) {
 
   return <section className="panel form-panel" aria-labelledby="platform-heading">
     <h2 id="platform-heading">游客权限和会话期限</h2>
-    <p className="description">房间功能启用后应用游客权限。新建会话使用当前期限。</p>
+    <p className="description">新建会话使用当前期限。已入座的游客可继续使用当前房间。</p>
     <Feedback error={task.error} notice={task.notice} />
     <form onSubmit={submit}>
       <fieldset disabled={task.busy}>
@@ -110,6 +110,33 @@ function MailForm({ settings, recipient }: { settings: PlatformSettings['smtp'];
   </section>;
 }
 
+function GameSettings() {
+  const catalog = useQuery<{ games: ManagedGame[] }>('/admin/games');
+  const [updated, setUpdated] = useState<ManagedGame[]>();
+  const task = useTask();
+  const games = updated ?? catalog.data?.games;
+  return <section className="panel form-panel admin-games" aria-labelledby="admin-games">
+    <h2 id="admin-games">游戏模块</h2>
+    <Feedback error={catalog.error || task.error} notice={task.notice} />
+    {!games && !catalog.error && <p role="status">正在读取游戏模块…</p>}
+    {games?.length === 0 && <p className="description">当前没有安装游戏模块。</p>}
+    {games && games.length > 0 && <ul className="game-list">
+      {games.filter((game) => game.default).map((game) => <li key={game.id}>
+        <div>
+          <strong>{game.name}</strong>
+          <p className="description">版本 {games.filter((item) => item.id === game.id).map((item) => item.version).join('、')}</p>
+          <p>{game.enabled ? '已启用' : '已停用'}</p>
+        </div>
+        <button className={game.enabled ? 'soft-button' : 'primary'} type="button" disabled={task.busy} onClick={() => void task.run(async () => {
+          const result = await api<{ games: ManagedGame[] }>(`/admin/games/${game.id}`, 'PATCH', { enabled: !game.enabled });
+          setUpdated(result.games);
+          return '游戏状态已保存。';
+        })}>{game.enabled ? '停用' : '启用'}</button>
+      </li>)}
+    </ul>}
+  </section>;
+}
+
 function Settings({ player }: { player: Player }) {
   const settings = useQuery<PlatformSettings>('/admin/settings');
   return <>
@@ -118,6 +145,7 @@ function Settings({ player }: { player: Player }) {
     {settings.data && <div className="admin-layout">
       <PermissionForm settings={settings.data} />
       <MailForm settings={settings.data.smtp} recipient={player.email} />
+      <GameSettings />
     </div>}
   </>;
 }

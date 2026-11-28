@@ -1,6 +1,6 @@
 # VanillaGame
 
-VanillaGame 是一个可自托管的浏览器桌游平台。目前提供大厅、游戏目录、游客会话、邮箱账号、战绩可见性设置和管理后台。生产游戏目录初始为空，接入游戏模块后逐步开放房间和对局。
+VanillaGame 是一个可自托管的浏览器桌游平台。目前提供大厅、游客会话、邮箱账号、战绩可见性设置和管理后台。生产游戏目录初始为空。接入并启用游戏模块后，玩家可创建公开或私密房间、用邀请码入座，或通过匹配补入公开房间。房间阶段覆盖准备、开局与座位锁定，回合和赛果由后续游戏模块实现。
 
 ## 本机启动
 
@@ -17,6 +17,7 @@ docker compose up -d --build --wait
 ## 部署与邮件
 
 - 设置 `PUBLIC_URL` 为实际 HTTPS 站点源，并让 HTTPS 反向代理转发到应用端口。`PUBLIC_URL` 用于邮箱链接和写请求的来源验证。若改本机应用端口，同时修改 `APP_PORT` 和 `PUBLIC_URL`。服务默认使用直接连接的客户端 IP 限流，经过受信代理时可设置 `TRUST_PROXY_HOPS` 为实际代理跳数。
+- 房间使用同源 SSE 接收成员和开局状态。反向代理需要保留长连接并关闭该流的响应缓冲。管理员可在「管理后台 → 游戏模块」启用或停用已注册的游戏。
 - 将 `POSTGRES_PASSWORD` 换成随机的 URI 安全字符串，在首次创建生产数据库卷前设置。可用 `node -p "require('node:crypto').randomBytes(32).toString('hex')"` 生成密码。数据库卷需要独立备份。
 - 若 SMTP 需要密码，用上一条命令再生成独立的 64 位十六进制密钥，配置为 `SETTINGS_ENCRYPTION_KEY`。备份该密钥以便恢复 SMTP 设置。应用用它加密保存 SMTP 密码。
 - 在「管理后台 → 邮件服务」填入主机、端口、发件邮箱和服务商提供的凭证，选择 STARTTLS 或隐式 TLS。保存配置后可向当前管理员邮箱发送测试邮件。密码留空会保留原密码，清除时勾选「清除已保存的密码」。
@@ -33,12 +34,12 @@ npm test
 npm run build
 ```
 
-- `npm run test:integration` 需要显式设置 `TEST_DATABASE_URL` 指向独立测试数据库。用例为每次运行创建并清理随机测试 schema，并通过测试邮件传输验证邮件链接、过期、重复使用和密码重置。
-- 浏览器测试使用单独保留的 Compose 项目。启动时设置供测试登录的 `ADMIN_EMAIL` 和 `ADMIN_PASSWORD`。运行 `npx playwright install chromium`，设置 `BROWSER_BASE_URL`、`BROWSER_ADMIN_EMAIL` 和 `BROWSER_ADMIN_PASSWORD`，再运行 `npm run test:browser`。Windows 可用 `PLAYWRIGHT_CHANNEL=msedge` 选用已安装的 Edge。
+- `npm run test:integration` 需要显式设置 `TEST_DATABASE_URL` 指向独立测试数据库。用例为每次运行创建并清理随机测试 schema，覆盖会话、邮箱流程、房间权限、并发占座、房间同步与游戏停用。
+- 浏览器测试使用单独保留的 Compose 项目。启动时设置供测试登录的 `ADMIN_EMAIL` 和 `ADMIN_PASSWORD`。运行 `npm run build` 和 `npx playwright install chromium`，设置 `BROWSER_BASE_URL`、`BROWSER_ADMIN_EMAIL`、`BROWSER_ADMIN_PASSWORD` 和 `TEST_DATABASE_URL`，再运行 `npm run test:browser`。房间用例另启动一个只注册测试模块的临时实例，在随机测试 schema 中运行。Windows 可用 `PLAYWRIGHT_CHANNEL=msedge` 选用已安装的 Edge。
 - 调用写 API 时需提供与 `PUBLIC_URL` 一致的 `Origin` 和 `Content-Type: application/json`。
 
 ## 持续集成
 
-提交到 `master` 的 Pull Request 需要通过 `repository` 和 `pr-conventions`。`repository` 检查 Git 差异及本地协作文件、代码 lint、类型、构建、单元及 PostgreSQL 集成测试、Docker Compose 启动与会话恢复，以及桌面和移动端交互。`pr-conventions` 校验分支、PR 标题和每个提交的格式。
+目标为 `master` 和 `feat/**` 的 Pull Request 都运行 `repository` 和 `pr-conventions`，支持以功能分支为基线的堆叠 PR。合并到 `master` 需要通过这两项检查。`repository` 检查 Git 差异及本地协作文件、代码 lint、类型、构建、单元及 PostgreSQL 集成测试、Docker Compose 启动与会话恢复，以及桌面和移动端交互。`pr-conventions` 校验分支、PR 标题和每个提交的格式。
 
 分支使用 `类型/小写描述`，PR 和提交标题使用 `类型(范围): 中文描述`，提交只写标题。新增可构建、可运行或可部署的功能时，在同一个 PR 更新对应 CI 检查。

@@ -3,7 +3,7 @@ name: PR 规范检查
 # 标题和目标分支变更后重新检查整个 PR。
 on:
   pull_request:
-    branches: [master]
+    branches: [master, 'feat/**']
     types: [opened, edited, synchronize, reopened]
 
 permissions:

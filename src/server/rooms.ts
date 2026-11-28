@@ -1,0 +1,320 @@
+import { randomUUID } from 'node:crypto';
+import type { Pool, PoolClient } from 'pg';
+import type { GameSummary, Player, PublicRoom, RoomMember, RoomView, RoomVisibility } from '../shared/platform.ts';
+import { transaction } from './database.ts';
+import { gameDisabled } from './games.ts';
+import type { GameCatalog } from './games.ts';
+import { HttpError } from './schemas.ts';
+import { digestToken, newToken } from './security.ts';
+
+interface RoomRow {
+  id: string;
+  game_id: string;
+  game_version: string;
+  name: string;
+  visibility: RoomVisibility;
+  capacity: number;
+  host_id: string | null;
+  invitation_digest: string | null;
+  status: 'waiting' | 'started' | 'closed';
+  revision: number;
+}
+
+interface RoomState extends RoomRow {
+  members: RoomMember[];
+}
+
+type Access = { kind: 'direct' } | { kind: 'invite'; digest: string } | { kind: 'member' };
+type RoomAction =
+  | { action: 'settings'; name: string; visibility: RoomVisibility; capacity: number }
+  | { action: 'transfer' | 'remove'; playerId: string }
+  | { action: 'ready'; ready: boolean }
+  | { action: 'leave' | 'start' | 'invite' };
+
+const noRoom = () => new HttpError(404, 'ROOM_NOT_FOUND', '没有可访问的房间。');
+const invalidInvite = () => new HttpError(404, 'INVALID_INVITE', '此邀请无效或已失效。');
+const noMatch = () => new HttpError(404, 'NO_MATCH', '当前没有可加入的公开房间。');
+const roomFull = () => new HttpError(409, 'ROOM_FULL', '房间已满。');
+const versionUnavailable = () => new HttpError(409, 'GAME_VERSION_UNAVAILABLE', '此房间所使用的游戏版本暂不可用。');
+const requireWaiting = (room: RoomRow) => {
+  if (room.status !== 'waiting') throw new HttpError(409, 'ROOM_LOCKED', '对局已开始，座位已经锁定。');
+};
+
+const memberList = `COALESCE((
+  SELECT jsonb_agg(jsonb_build_object('id', p.id, 'name', p.display_name, 'seat', m.seat, 'ready', m.ready) ORDER BY m.seat)
+  FROM room_members m JOIN principals p ON p.id = m.principal_id WHERE m.room_id = r.id
+), '[]'::jsonb) AS members`;
+
+function roomView(room: RoomState, game: GameSummary, generation: number): RoomView {
+  if (!room.host_id || room.status === 'closed') throw noRoom();
+  return {
+    id: room.id, name: room.name, game, visibility: room.visibility, capacity: room.capacity,
+    hostId: room.host_id, status: room.status, revision: room.revision, generation, members: room.members,
+  };
+}
+
+function capacityWithin(game: GameSummary, capacity: number, occupied = 1) {
+  if (capacity < Math.max(game.minPlayers, occupied) || capacity > game.maxPlayers) {
+    throw new HttpError(400, 'INVALID_CAPACITY', '座位数需要符合游戏人数范围，并能容纳当前成员。');
+  }
+}
+
+async function guestPermissions(client: PoolClient, actor: Player) {
+  if (actor.kind !== 'guest') return { create: true, join: true };
+  const { rows: [settings] } = await client.query<{ guest_can_create: boolean; guest_can_join: boolean }>(
+    'SELECT guest_can_create, guest_can_join FROM settings WHERE id = 1 FOR SHARE',
+  );
+  return { create: settings.guest_can_create, join: settings.guest_can_join };
+}
+
+function requireGuestJoin(allowed: boolean) {
+  if (!allowed) throw new HttpError(403, 'GUEST_JOIN_DISABLED', '当前仅允许登录账号加入其他玩家的房间。');
+}
+
+const availableRooms = `SELECT r.id, r.game_id, r.game_version, r.name, r.capacity, seats.occupied
+  FROM rooms r JOIN game_settings g ON g.game_id = r.game_id AND g.enabled
+  CROSS JOIN LATERAL (SELECT count(*)::integer AS occupied FROM room_members WHERE room_id = r.id) seats
+  WHERE r.status = 'waiting' AND r.visibility = 'public' AND seats.occupied < r.capacity`;
+
+export function createRoomService(pool: Pool, catalog: GameCatalog) {
+  async function list() {
+    const { rows } = await pool.query<Pick<RoomRow, 'id' | 'game_id' | 'game_version' | 'name' | 'capacity'> & { occupied: number }>(
+      `${availableRooms} ORDER BY r.created_at, r.id`,
+    );
+    const rooms: PublicRoom[] = [];
+    for (const row of rows) {
+      const game = catalog.get(row.game_id, row.game_version);
+      if (game) rooms.push({ id: row.id, name: row.name, game, capacity: row.capacity, occupied: row.occupied });
+    }
+    return rooms;
+  }
+
+  async function read(id: string, principalId: string, priorGeneration?: number) {
+    const { rows: [room] } = await pool.query<RoomState & { enabled: boolean; disabled_generation: number }>(
+      `SELECT r.*, g.enabled, g.disabled_generation, ${memberList} FROM rooms r
+        JOIN game_settings g ON g.game_id = r.game_id
+        WHERE r.id = $1 AND r.status <> 'closed' AND EXISTS (
+          SELECT 1 FROM room_members WHERE room_id = r.id AND principal_id = $2
+        )`, [id, principalId],
+    );
+    if (!room) throw noRoom();
+    if (!room.enabled || (priorGeneration !== undefined && priorGeneration !== room.disabled_generation)) throw gameDisabled();
+    const game = catalog.get(room.game_id, room.game_version);
+    if (!game) throw versionUnavailable();
+    return roomView(room, game, room.disabled_generation);
+  }
+
+  async function create(actor: Player, input: { gameId: string; name: string; visibility: RoomVisibility; capacity: number }) {
+    const game = catalog.getDefault(input.gameId);
+    if (!game) throw new HttpError(404, 'GAME_NOT_FOUND', '未找到这个游戏。');
+    capacityWithin(game, input.capacity);
+    return transaction(pool, async (client) => {
+      const permissions = await guestPermissions(client, actor);
+      if (!permissions.create) throw new HttpError(403, 'GUEST_CREATE_DISABLED', '当前仅允许登录账号创建房间。');
+      const generation = await catalog.requireEnabled(client, game.id, true);
+      const { rows: [room] } = await client.query<RoomRow>(`INSERT INTO rooms
+        (id, game_id, game_version, name, visibility, capacity, host_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [randomUUID(), game.id, game.version, input.name, input.visibility, input.capacity, actor.id]);
+      await client.query('INSERT INTO room_members (room_id, principal_id, seat) VALUES ($1, $2, 1)', [room.id, actor.id]);
+      const host = { id: actor.id, name: actor.displayName, seat: 1, ready: false };
+      return roomView({ ...room, members: [host] }, game, generation);
+    });
+  }
+
+  async function lockRoom(client: PoolClient, id: string) {
+    const { rows: [room] } = await client.query<RoomRow>('SELECT * FROM rooms WHERE id = $1 FOR UPDATE', [id]);
+    if (!room) return null;
+    // Read seats after the row lock, against the latest committed membership.
+    const { rows: [{ members }] } = await client.query<{ members: RoomMember[] }>(
+      `SELECT ${memberList} FROM rooms r WHERE r.id = $1`, [id],
+    );
+    return { ...room, members };
+  }
+
+  function verifyAccess(room: RoomState | null, actor: Player, access: Access): asserts room is RoomState {
+    if (access.kind === 'invite') {
+      if (!room || room.status === 'closed' || room.invitation_digest !== access.digest) throw invalidInvite();
+      return;
+    }
+    if (!room || room.status === 'closed') throw noRoom();
+    if (access.kind === 'direct' && room.visibility === 'public') return;
+    if (!room.members.some((member) => member.id === actor.id)) throw noRoom();
+  }
+
+  async function withRoom<T>(
+    actor: Player, id: string, access: Access, work: (
+      client: PoolClient, room: RoomState, game: GameSummary, generation: number, guestCanJoin: boolean,
+    ) => Promise<T>,
+  ) {
+    return transaction(pool, async (client) => {
+      const mayJoin = access.kind === 'member' ? true : (await guestPermissions(client, actor)).join;
+      const { rows: [candidate] } = await client.query<Pick<RoomRow, 'game_id'>>('SELECT game_id FROM rooms WHERE id = $1', [id]);
+      if (!candidate) throw access.kind === 'invite' ? invalidInvite() : noRoom();
+      // A disabled game is observable only after access to the target room is established.
+      const generation = await catalog.requireEnabled(client, candidate.game_id, true).catch((error: unknown) => {
+        if (error instanceof HttpError && error.code === 'GAME_DISABLED') return null;
+        throw error;
+      });
+      const room = await lockRoom(client, id);
+      verifyAccess(room, actor, access);
+      if (generation === null) throw gameDisabled();
+      const game = catalog.get(room.game_id, room.game_version);
+      if (!game) throw versionUnavailable();
+      return work(client, room, game, generation, mayJoin);
+    });
+  }
+
+  async function revise(client: PoolClient, room: RoomState) {
+    await client.query('UPDATE rooms SET revision = revision + 1 WHERE id = $1', [room.id]);
+    room.revision++;
+  }
+
+  async function takeSeat(client: PoolClient, room: RoomState, actor: Player) {
+    requireWaiting(room);
+    if (room.members.length >= room.capacity) throw roomFull();
+    const used = new Set(room.members.map((member) => member.seat));
+    let seat = 1;
+    while (used.has(seat)) seat++;
+    await client.query('INSERT INTO room_members (room_id, principal_id, seat) VALUES ($1, $2, $3)', [room.id, actor.id, seat]);
+    room.members.push({ id: actor.id, name: actor.displayName, seat, ready: false });
+    room.members.sort((first, second) => first.seat - second.seat);
+    await revise(client, room);
+  }
+
+  function addMember(actor: Player, id: string, access: Access) {
+    return withRoom(actor, id, access, async (client, room, game, generation, mayJoin) => {
+      if (!room.members.some((member) => member.id === actor.id)) {
+        requireGuestJoin(mayJoin);
+        await takeSeat(client, room, actor);
+      }
+      return roomView(room, game, generation);
+    });
+  }
+
+  async function joinInvite(actor: Player, code: string) {
+    const digest = digestToken(code);
+    const { rows: [room] } = await pool.query<{ id: string }>('SELECT id FROM rooms WHERE invitation_digest = $1', [digest]);
+    if (!room) throw invalidInvite();
+    return addMember(actor, room.id, { kind: 'invite', digest });
+  }
+
+  async function match(actor: Player, gameId: string) {
+    if (!catalog.getDefault(gameId)) throw noMatch();
+    return transaction(pool, async (client) => {
+      requireGuestJoin((await guestPermissions(client, actor)).join);
+      const generation = await catalog.requireEnabled(client, gameId, true);
+      const { rows } = await client.query<{ id: string; game_version: string }>(
+        `${availableRooms} AND r.game_id = $1 AND NOT EXISTS (
+          SELECT 1 FROM room_members WHERE room_id = r.id AND principal_id = $2
+        ) ORDER BY r.created_at, r.id`, [gameId, actor.id],
+      );
+      for (const candidate of rows) {
+        const game = catalog.get(gameId, candidate.game_version);
+        if (!game) continue;
+        const room = await lockRoom(client, candidate.id);
+        if (!room || room.status !== 'waiting' || room.visibility !== 'public'
+          || room.members.length >= room.capacity || room.members.some((member) => member.id === actor.id)) continue;
+        await takeSeat(client, room, actor);
+        return roomView(room, game, generation);
+      }
+      throw noMatch();
+    });
+  }
+
+  async function removeMember(client: PoolClient, room: RoomState, playerId: string) {
+    await client.query('DELETE FROM room_members WHERE room_id = $1 AND principal_id = $2', [room.id, playerId]);
+    room.members = room.members.filter((member) => member.id !== playerId);
+  }
+
+  async function updateSeats(client: PoolClient, room: RoomState, game: GameSummary, input: Extract<RoomAction, { action: 'settings' }>) {
+    capacityWithin(game, input.capacity, room.members.length);
+    if (room.name === input.name && room.visibility === input.visibility && room.capacity === input.capacity) return;
+    if (room.capacity !== input.capacity) {
+      await client.query('UPDATE room_members SET ready = false WHERE room_id = $1 AND principal_id <> $2 AND ready', [room.id, room.host_id]);
+      for (const member of room.members) {
+        if (member.id !== room.host_id) member.ready = false;
+      }
+    }
+    const used = new Set(room.members.map((member) => member.seat));
+    let seat = 1;
+    for (const member of room.members) {
+      if (member.seat <= input.capacity) continue;
+      while (used.has(seat)) seat++;
+      await client.query('UPDATE room_members SET seat = $3 WHERE room_id = $1 AND principal_id = $2', [room.id, member.id, seat]);
+      member.seat = seat;
+      used.add(seat);
+    }
+    room.members.sort((first, second) => first.seat - second.seat);
+    await client.query('UPDATE rooms SET name = $2, visibility = $3, capacity = $4 WHERE id = $1',
+      [room.id, input.name, input.visibility, input.capacity]);
+    Object.assign(room, { name: input.name, visibility: input.visibility, capacity: input.capacity });
+    await revise(client, room);
+  }
+
+  async function command(actor: Player, id: string, input: RoomAction) {
+    return withRoom(actor, id, { kind: 'member' }, async (client, room, game, generation) => {
+      const isHost = room.host_id === actor.id;
+      if (!isHost && input.action !== 'ready' && input.action !== 'leave') {
+        throw new HttpError(403, 'HOST_REQUIRED', '只有房主可执行此操作。');
+      }
+      if (input.action === 'start' && room.status === 'started') return roomView(room, game, generation);
+      requireWaiting(room);
+      switch (input.action) {
+        case 'settings':
+          await updateSeats(client, room, game, input);
+          break;
+        case 'transfer':
+        case 'remove': {
+          const member = room.members.find((seat) => seat.id === input.playerId);
+          if (!member || member.id === actor.id) throw new HttpError(400, 'INVALID_MEMBER', '请选择其他房间成员。');
+          if (input.action === 'transfer') {
+            await client.query('UPDATE rooms SET host_id = $2 WHERE id = $1', [id, member.id]);
+            room.host_id = member.id;
+          } else await removeMember(client, room, member.id);
+          await revise(client, room);
+          break;
+        }
+        case 'ready': {
+          const member = room.members.find((seat) => seat.id === actor.id)!;
+          if (member.ready !== input.ready) {
+            await client.query('UPDATE room_members SET ready = $3 WHERE room_id = $1 AND principal_id = $2', [id, member.id, input.ready]);
+            member.ready = input.ready;
+            await revise(client, room);
+          }
+          break;
+        }
+        case 'leave': {
+          await removeMember(client, room, actor.id);
+          if (isHost) {
+            const nextHost = room.members[0]?.id ?? null;
+            await client.query(`UPDATE rooms SET host_id = $2, status = $3,
+              invitation_digest = CASE WHEN $2::uuid IS NULL THEN NULL ELSE invitation_digest END WHERE id = $1`,
+            [id, nextHost, nextHost ? 'waiting' : 'closed']);
+          }
+          await revise(client, room);
+          return { left: true };
+        }
+        case 'start': {
+          if (room.members.length < game.minPlayers) throw new HttpError(409, 'NOT_ENOUGH_PLAYERS', '当前人数未达到开局要求。');
+          if (room.members.some((member) => member.id !== actor.id && !member.ready)) {
+            throw new HttpError(409, 'PLAYERS_NOT_READY', '请等待其他成员准备就绪。');
+          }
+          await client.query("UPDATE rooms SET status = 'started' WHERE id = $1", [id]);
+          room.status = 'started';
+          await revise(client, room);
+          break;
+        }
+        case 'invite': {
+          const code = newToken();
+          await client.query('UPDATE rooms SET invitation_digest = $2 WHERE id = $1', [id, digestToken(code)]);
+          await revise(client, room);
+          return { code };
+        }
+      }
+      return roomView(room, game, generation);
+    });
+  }
+
+  return { list, read, create, join: (actor: Player, id: string) => addMember(actor, id, { kind: 'direct' }), joinInvite, match, command };
+}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
+import { paperPaths } from '../shared/paper-paths.ts';
 import { limits } from '../shared/platform.ts';
 import type { GameOptionValues, GameSummary, MatchContinuation, Player, ResumeAction, RoomView, RoomVisibility, Session } from '../shared/platform.ts';
 import { AuthPage } from './account.tsx';
@@ -7,6 +8,7 @@ import { ApiError, api, errorText, field, useQuery, useTask } from './api.ts';
 import { Dropdown, Feedback, Page, PauseDeadline, roomUrl } from './components.tsx';
 import { GameOptionsEditor, SavedGameOptions } from './game-options.tsx';
 import { MatchPanel, useMatchCommand } from './matches.tsx';
+import paperHero from './assets/paper-hero.webp';
 
 const visibilityOptions = [
   { value: 'public', label: '公开' },
@@ -338,7 +340,7 @@ interface OptionDraft {
   values: GameOptionValues;
 }
 
-export function RoomPage({ id, player }: { id: string; player: Player }) {
+export function RoomPage({ id, player, lobby }: { id: string; player: Player; lobby: ReactNode }) {
   const { room, update, end, reconnecting, error, retry } = useRoom(id, player.id);
   const task = useTask();
   const optionTask = useTask();
@@ -415,12 +417,30 @@ export function RoomPage({ id, player }: { id: string; player: Player }) {
 
   const title = room?.name ?? '房间';
   const intro = room && `${room.game.name} / ${room.visibility === 'public' ? '公开房间' : '私密房间'}`;
-  return <Page title={title} intro={intro}>
+  if (end || !room) return <Page title={title} intro={intro}>
     {end ? <RoomEnded end={end} /> : <>
       <Feedback error={error || task.error} />
       {error && <button className="soft-button" type="button" onClick={retry}>重新连接</button>}
-      {!room && !error && <p role="status">正在读取房间…</p>}
-      {room && <div className="room-layout">
+      {!error && <p role="status">正在读取房间…</p>}
+    </>}
+  </Page>;
+
+  return <div className="room-workspace" data-phase={waiting ? 'waiting' : room.match ? 'playing' : 'suspended'}>
+    {waiting && <div className="room-background" inert>{lobby}</div>}
+    {room.match && <div className="room-table">
+      <MatchPanel key={`${room.match.id}:${room.viewerId}:${room.pauseEpoch}`} room={room} match={room.match} update={update} />
+    </div>}
+    <aside className="room-drawer" aria-labelledby="room-title">
+      <header className="room-drawer-header">
+        <h2>{waiting ? '等候房间' : '房间'}</h2>
+        <a className="drawer-close" href="/" aria-label="返回大厅">×</a>
+      </header>
+      <div className="room-identity">
+        {waiting && room.game.id === paperPaths.id && <img src={paperHero} alt="" />}
+        <div><h1 id="room-title">{title}</h1>{intro && <p className="description">{intro}</p>}</div>
+      </div>
+      <Feedback error={error || task.error} />
+      {error && <button className="soft-button" type="button" onClick={retry}>重新连接</button>}
         <section className="panel listing room-roster" aria-labelledby="room-seats">
           <header className="section-heading">
             <h2 id="room-seats">座位</h2>
@@ -436,7 +456,7 @@ export function RoomPage({ id, player }: { id: string; player: Player }) {
                 <span className="seat-number" aria-label={`${member.seat} 号座`}>{member.seat}</span>
                 <div>
                   <strong>{member.name}{member.id === me?.id ? '（你）' : ''}</strong>
-                  <p>{room.pauseEpoch > 0 && continuation
+                  <p className="seat-badge" data-ready={member.id === room.hostId || member.ready}>{room.pauseEpoch > 0 && continuation
                     ? `${room.hostId === member.id ? '房主 · ' : ''}${continuation.returned.includes(member.id) ? '已回席' : '尚未回席'}`
                     : room.hostId === member.id ? '房主' : member.ready ? '已准备' : '未准备'}</p>
                 </div>
@@ -446,6 +466,11 @@ export function RoomPage({ id, player }: { id: string; player: Player }) {
                 <button className="text-button" type="button" disabled={busy} onClick={() => run('remove', { playerId: member.id })}>移出房间</button>
               </div>}
             </li>)}
+            {waiting && Array.from({ length: room.capacity - room.members.length }, (_, index) => (
+              <li className="seat-empty" key={`empty-${index}`}>
+                <div className="seat-description"><span className="seat-number" aria-hidden="true">+</span><span>空位</span></div>
+              </li>
+            ))}
           </ul>
           {gameOptions && !canEditOptions && <SavedGameOptions options={gameOptions} />}
           {waiting && me && <div className="room-controls">
@@ -464,7 +489,6 @@ export function RoomPage({ id, player }: { id: string; player: Player }) {
           {needsSetup && isHost && <button className="primary" type="button" disabled={task.busy} onClick={() => run('start')}>初始化对局</button>}
           {continuation && <ResumeControls room={room} continuation={continuation} update={update} isHost={isHost} />}
         </section>
-        {room.match && <MatchPanel key={`${room.match.id}:${room.viewerId}:${room.pauseEpoch}`} room={room} match={room.match} update={update} />}
         {waiting && isHost && <div className="room-side">
           <section className="panel form-panel room-settings" aria-labelledby="room-settings">
             <h2 id="room-settings">房间设置</h2>
@@ -481,7 +505,6 @@ export function RoomPage({ id, player }: { id: string; player: Player }) {
             busy={busy} saving={optionTask.busy} dirty={optionsDirty} stale={optionsStale} error={optionTask.error} notice={optionTask.notice}
             onChange={changeOption} onSave={saveOptions} onReset={() => { setOptionDraft(null); clearOptionStatus(); }} />}
         </div>}
-      </div>}
-    </>}
-  </Page>;
+    </aside>
+  </div>;
 }

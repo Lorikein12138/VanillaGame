@@ -16,6 +16,7 @@ interface CardPlayProps {
   revision: number;
   busy: boolean;
   targets?: readonly CardTarget[];
+  targetAccessory?: ReactNode;
   renderCard?(card: HandCard): ReactNode;
   submit(move: JsonValue): void;
 }
@@ -51,7 +52,7 @@ export function CardActions({ hand, actions, busy, submit }: Omit<CardPlayProps,
   </div>;
 }
 
-export function CardPlay({ hand, actions, revision, busy, targets = defaultTargets, renderCard, submit }: CardPlayProps) {
+export function CardPlay({ hand, actions, revision, busy, targets = defaultTargets, targetAccessory, renderCard, submit }: CardPlayProps) {
   const targetElements = useRef(new Map<string, HTMLDivElement>());
   const gesture = useRef<CardGesture>(null);
   const firstChoice = useRef<HTMLButtonElement>(null);
@@ -174,9 +175,11 @@ export function CardPlay({ hand, actions, revision, busy, targets = defaultTarge
   const face = renderCard ?? ((card: HandCard) => card.label);
   return <div className="card-play">
     <div className="card-targets">
+      {targetAccessory}
       {targets.map(({ id, label, content, blocked }) => {
         const over = preview?.targetId === id;
-        const available = selected && choices.get(selected.id)?.some(({ target }) => target.id === id);
+        const activeCard = dragged ?? selected;
+        const available = activeCard && choices.get(activeCard.id)?.some(({ target }) => target.id === id);
         return <div key={id} className="card-drop" data-target={id} data-over={over || undefined}
           data-available={available || undefined} data-blocked={blocked || undefined}
           ref={(element) => { if (element) targetElements.current.set(id, element); else targetElements.current.delete(id); }}>

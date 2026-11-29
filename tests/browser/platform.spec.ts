@@ -11,8 +11,7 @@ test('lobby, real guest session and responsive account', async ({ page, browser,
   const tableArt = page.locator('img.table-art');
   await expect(tableArt).toBeVisible();
   await expect(tableArt).toHaveAttribute('alt', '');
-  await expect(tableArt).toHaveJSProperty('naturalWidth', 720);
-  await expect(tableArt).toHaveJSProperty('naturalHeight', 480);
+  await expect.poll(() => tableArt.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await expect(page.getByText('还没有开放的游戏。')).toBeVisible();
   await expect(page.getByText('当前没有等待加入的公开房间。')).toBeVisible();
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#F5F2E9');

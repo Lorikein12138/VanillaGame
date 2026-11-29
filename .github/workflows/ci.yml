@@ -230,7 +230,7 @@ jobs:
           request "$friend" "/rooms/$id/join" -d '{}' > /dev/null
           request "$friend" "/rooms/$id/actions" -d '{"action":"ready","ready":true}' > /dev/null
           started="$(request "$host" "/rooms/$id/actions" -d '{"action":"start"}')"
-          jq -e '.match.status == "active" and (.match.view.cardPlay.hand | length) == 5' <<< "$started" > /dev/null
+          jq -e '.match.status == "active" and (.match.view.cardPlay.hand | length) == 5 and .match.view.details.drawCount == 48' <<< "$started" > /dev/null
           actor="$host"
           if ! jq -e '.match.view.actions | length > 0' <<< "$started" > /dev/null; then
             actor="$friend"

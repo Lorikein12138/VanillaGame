@@ -10,12 +10,13 @@ const lanes = ['left', 'right'] as const;
 const deck = colors.flatMap((color): PaperCard[] => [
   ...[1, 2, 3, 4, 5, 6].flatMap((value) =>
     [1, 2].map((copy) => ({ id: `${color}-${value}-${copy}`, color, value }))),
-  { id: `${color}-block`, color, value: 'block' },
+  ...(['block', 'reroute', 'link'] as const).map((value) => ({ id: `${color}-${value}`, color, value })),
 ]);
 const cards = new Map(deck.map((card) => [card.id, card]));
 const cardId = z.string().refine((id) => cards.has(id));
 const laneShape = z.enum(lanes);
 const stateShape = z.strictObject({
+  bonusLane: laneShape.nullable().default(null),
   lanes: z.strictObject({ left: cardId, right: cardId }),
   blocked: laneShape.nullable(),
   hands: z.array(z.array(cardId)),
@@ -31,6 +32,7 @@ const moveShape = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('play'), cardId, lane: laneShape }),
   z.strictObject({ type: z.literal('draw') }),
   z.strictObject({ type: z.literal('pass') }),
+  z.strictObject({ type: z.literal('end-link') }),
 ]);
 type State = z.infer<typeof stateShape>;
 type Play = Extract<z.infer<typeof moveShape>, { type: 'play' }>;
@@ -49,7 +51,7 @@ function shuffled(ids: readonly string[], random: () => number) {
 }
 
 function openingCard(draw: string[], skipped: string[]) {
-  const index = draw.findIndex((id) => cards.get(id)!.value !== 'block');
+  const index = draw.findIndex((id) => typeof cards.get(id)!.value === 'number');
   if (index === -1) throw new Error('Missing numeric opening card');
   const selected = draw.splice(0, index + 1);
   const top = selected.pop()!;
@@ -60,9 +62,10 @@ function openingCard(draw: string[], skipped: string[]) {
 function legalLanes(state: State, cardId: string): PaperLane[] {
   const card = cards.get(cardId)!;
   return lanes.filter((lane) => {
-    if (state.blocked === lane) return false;
+    if (state.blocked === lane || (state.bonusLane !== null && state.bonusLane !== lane)) return false;
     const top = cards.get(state.lanes[lane])!;
-    return card.color === top.color || (card.value !== 'block' && card.value === top.value);
+    return card.value === 'reroute' || card.color === top.color
+      || (typeof card.value === 'number' && card.value === top.value);
   });
 }
 
@@ -77,6 +80,7 @@ function canDraw(state: State) {
 function advance(state: State) {
   state.turn = (state.turn + 1) % state.hands.length;
   state.blocked = null;
+  state.bonusLane = null;
 }
 
 function concludePass(state: State) {
@@ -102,12 +106,18 @@ function play(state: State, move: Play) {
   state.recycle.push(state.lanes[move.lane]);
   state.lanes[move.lane] = move.cardId;
   state.passes = 0;
+  const { value } = cards.get(move.cardId)!;
   if (hand.length === 0) {
     state.finish = { seats: [state.turn] };
     state.blocked = null;
+    state.bonusLane = null;
   } else {
+    if (value === 'link' && state.bonusLane === null) {
+      state.bonusLane = move.lane === 'left' ? 'right' : 'left';
+      if (canPlay(state, hand)) return { ok: true, state } as const;
+    }
     advance(state);
-    if (cards.get(move.cardId)!.value === 'block') state.blocked = move.lane;
+    if (value === 'block') state.blocked = move.lane;
   }
   return { ok: true, state } as const;
 }
@@ -124,13 +134,19 @@ export const paperPathsModule = defineGame(paperPaths, {
     const right = openingCard(draw, skipped);
     if (skipped.length > 0) draw = shuffled([...draw, ...skipped], random);
     return {
-      lanes: { left, right }, blocked: null, hands, draw, recycle: [],
+      bonusLane: null, lanes: { left, right }, blocked: null, hands, draw, recycle: [],
       turn: Math.floor(random() * seats.length), passes: 0, finish: null,
     };
   },
   applyMove(state, move, actor, { seats, random }) {
     if (state.finish || actor.id !== ordered(seats)[state.turn]?.id) return { ok: false };
     if (move.type === 'play') return play(state, move);
+    if (state.bonusLane !== null) {
+      if (move.type !== 'end-link') return { ok: false };
+      advance(state);
+      return { ok: true, state };
+    }
+    if (move.type === 'end-link') return { ok: false };
     if (canPlay(state, state.hands[state.turn]) || (move.type === 'draw') !== canDraw(state)) return { ok: false };
 
     if (move.type === 'draw') {
@@ -161,12 +177,15 @@ export const paperPathsModule = defineGame(paperPaths, {
       }) : [];
       return { id: card.id, label, targetActions: targetActions.length ? targetActions : undefined };
     }) };
-    if (ownTurn && actions.length === 0) {
+    if (ownTurn && state.bonusLane !== null) {
+      actions.push({ id: 'end-link', label: '结束连行', move: { type: 'end-link' } });
+    } else if (ownTurn && actions.length === 0) {
       actions.push(canDraw(state)
         ? { id: 'draw', label: '摸一张并结束回合', move: { type: 'draw' } }
         : { id: 'pass', label: '跳过回合', move: { type: 'pass' } });
     }
     const details: PaperTable = {
+      bonusLane: state.bonusLane,
       lanes: { left: cards.get(state.lanes.left)!, right: cards.get(state.lanes.right)! },
       blocked: state.blocked,
       currentSeat,

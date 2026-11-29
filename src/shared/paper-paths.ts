@@ -7,11 +7,13 @@ export const paperColors = {
 } as const;
 
 export const paperLanes = { left: '左路', right: '右路' } as const;
+export const paperSpecials = { block: '封路', reroute: '改道', link: '连行' } as const;
 
 export type PaperColor = keyof typeof paperColors;
 export type PaperLane = keyof typeof paperLanes;
-export type PaperCard = { id: string; color: PaperColor; value: number | 'block' };
+export type PaperCard = { id: string; color: PaperColor; value: number | keyof typeof paperSpecials };
 export type PaperTable = {
+  bonusLane: PaperLane | null;
   lanes: Record<PaperLane, PaperCard>;
   blocked: PaperLane | null;
   currentSeat: number;
@@ -21,5 +23,5 @@ export type PaperTable = {
 };
 
 export function paperCardLabel({ color, value }: PaperCard) {
-  return `${paperColors[color]} ${value === 'block' ? '封路' : value}`;
+  return `${paperColors[color]} ${typeof value === 'number' ? value : paperSpecials[value]}`;
 }

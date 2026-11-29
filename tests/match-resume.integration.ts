@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
-import type { PausedMatch, PlatformSettings, ResumeAction, RoomView, Session } from '../src/shared/platform.ts';
+import type { MyRoomsPage, PausedMatch, PlatformSettings, ResumeAction, RoomView, Session } from '../src/shared/platform.ts';
 import { clearExpiredMatches } from '../src/server/match-resume.ts';
 import { digestToken, newToken } from '../src/server/security.ts';
 import { client, expectError } from './fixtures/room-client.ts';
@@ -31,6 +31,7 @@ async function body<T>(request: Promise<Response>, status = 200): Promise<T> {
 const snapshot = (request: Promise<Response>, status = 200) => body<RoomView>(request, status);
 const invitation = (request: Promise<Response>) => body<{ room: RoomView; code: string }>(request);
 const list = async (actor: Client) => (await body<{ matches: PausedMatch[] }>(actor.request('/me/paused-matches'))).matches;
+const myRooms = async (actor: Client) => (await body<MyRoomsPage>(actor.request('/me/rooms'))).rooms;
 const joinInvite = (actor: Client, code: string) => actor.request('/rooms/join-invite', 'POST', { code });
 
 function privateView(room: RoomView) {
@@ -96,6 +97,13 @@ test('a persisted match reopens for its original host and returns each seat with
   assert.equal((await body<Session>(lateOtherBrowser.request('/auth/login', 'POST', login))).player?.id, latePlayer.id);
 
   const { room, code: firstRoomCode } = await start(owner, [late, early]);
+  const activeEntry = {
+    roomId: room.id, roomName: room.name, gameName: room.game.name, gameVersion: room.game.version,
+    status: 'active', availability: 'available',
+  };
+  assert.deepEqual(await myRooms(owner), [activeEntry]);
+  assert.deepEqual(await myRooms(lateOtherBrowser), [activeEntry]);
+  assert.deepEqual(await myRooms(outsider), []);
   const played = await snapshot(owner.action(room, move(room)));
   const ownMark = privateView(played);
   const lateMark = privateView(await snapshot(late.room(room)));
@@ -133,6 +141,8 @@ test('a persisted match reopens for its original host and returns each seat with
   assert.equal((await list(owner))[0].deadline, paused.continuation.deadline);
   assert.deepEqual(await list(early), []);
   assert.deepEqual(await list(admin), []);
+  assert.deepEqual(await myRooms(owner), []);
+  assert.deepEqual(await myRooms(lateOtherBrowser), []);
   await expectError(client(fixture.origin).request('/me/paused-matches'), 401, 'SESSION_REQUIRED');
 
   await body(admin.request(`/admin/games/${fixtureGame.id}`, 'PATCH', { enabled: false }));
@@ -168,6 +178,7 @@ test('a persisted match reopens for its original host and returns each seat with
   assert.equal(earlyReturned.continuation?.inviteRevision, undefined);
   assert.equal((await snapshot(owner.room(room))).continuation?.inviteRevision, rotated.room.revision);
   assert.deepEqual(earlyReturned.continuation?.returned, [host.id, earlyPlayer.id]);
+  assert.deepEqual(await myRooms(early), []);
   assert.deepEqual(await snapshot(joinInvite(early, rotated.code)), earlyReturned);
   const currentStream = lateOtherBrowser.events(room.id, rotated.room.generation, stop.signal, rotated.room.pauseEpoch);
   const firstEvent = (await currentStream.next()).value;
@@ -183,7 +194,11 @@ test('a persisted match reopens for its original host and returns each seat with
   await expectError(lateOtherBrowser.action(room, move(continued)), 409, 'MATCH_RETURN_REQUIRED');
   shell((await currentStream.next()).value?.data, 'active', false);
   assert.deepEqual(await list(owner), []);
+  assert.deepEqual(await myRooms(owner), [activeEntry]);
+  assert.deepEqual(await myRooms(early), [activeEntry]);
+  assert.deepEqual(await myRooms(lateOtherBrowser), []);
   assert.equal(privateView(await snapshot(joinInvite(lateOtherBrowser, rotated.code))), lateMark);
+  assert.deepEqual(await myRooms(lateOtherBrowser), [activeEntry]);
   const resumedEvent = (await currentStream.next()).value;
   assert.equal(resumedEvent?.event, 'room');
   assert.equal(privateView(resumedEvent?.data), lateMark);
@@ -316,5 +331,10 @@ test('migrates active, finished and legacy started rows from the previous schema
   assert.equal(legacy.status, 'started');
   assert.equal(legacy.match, undefined);
   assert.equal(legacy.continuation, undefined);
+  assert.deepEqual(await body<MyRoomsPage>(fetch(`${fixture.origin}/api/me/rooms`, { headers: { cookie: `vanillagame=${cookie}` } })), {
+    viewerId: ids.host,
+    rooms: [{ roomId: ids.active, roomName: 'active', gameName: fixtureGame.name, gameVersion: '1', status: 'active', availability: 'available' }],
+    nextCursor: null,
+  });
   assert.deepEqual((await fixture.pool.query('SELECT action FROM match_commands WHERE command_id = $1', [ids.move])).rows, [{ action: 'move' }]);
 });

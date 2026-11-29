@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import type { GameOptionValues, GameSummary, PausedMatch, Player, PublicRoom, RoomMember, RoomView, RoomVisibility } from '../shared/platform.ts';
+import type { GameOptionValues, GameSummary, MyRoomsPage, PausedMatch, Player, PublicRoom, RoomMember, RoomView, RoomVisibility } from '../shared/platform.ts';
 import { transaction } from './database.ts';
 import type { GameModule } from './game-module.ts';
 import { parseGameOptions } from './game-options.ts';
@@ -419,6 +419,34 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
     });
   }
 
+  async function myRooms(actorId: string, cursor: string | null): Promise<MyRoomsPage> {
+    const pageSize = 20;
+    const { rows } = await pool.query<Pick<RoomRow, 'id' | 'name' | 'game_id' | 'game_version'> & {
+      status: 'waiting' | 'started'; enabled: boolean;
+    }>(`SELECT r.id, r.name, r.game_id, r.game_version, r.status, g.enabled
+      FROM room_members rm
+      JOIN rooms r ON r.id = rm.room_id
+      JOIN game_settings g ON g.game_id = r.game_id
+      LEFT JOIN matches m ON m.room_id = r.id
+      WHERE rm.principal_id = $1 AND ($2::uuid IS NULL OR rm.room_id < $2::uuid)
+        AND (r.status = 'waiting' OR (r.status = 'started'
+          AND m.phase = 'active' AND m.finished_at IS NULL AND rm.returned_epoch = m.pause_epoch))
+      ORDER BY rm.room_id DESC
+      LIMIT $3`, [actorId, cursor, pageSize + 1]);
+    return {
+      viewerId: actorId,
+      rooms: rows.slice(0, pageSize).map((row) => {
+        const game = catalog.get(row.game_id, row.game_version);
+        return {
+          roomId: row.id, roomName: row.name, gameName: game?.summary.name ?? row.game_id,
+          gameVersion: row.game_version, status: row.status === 'waiting' ? 'waiting' : 'active',
+          availability: !row.enabled ? 'disabled' : game ? 'available' : 'version-unavailable',
+        };
+      }),
+      nextCursor: rows.length > pageSize ? rows[pageSize - 1].id : null,
+    };
+  }
+
   async function pausedMatches(actorId: string): Promise<PausedMatch[]> {
     const { rows } = await pool.query<{
       room_id: string; name: string; game_id: string; game_version: string; enabled: boolean;
@@ -438,5 +466,6 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
     });
   }
 
-  return { list, read, create, join: (actor: Player, id: string) => addMember(actor, id, { kind: 'direct' }), joinInvite, match, command, pausedMatches };
+  return { list, read, create, join: (actor: Player, id: string) => addMember(actor, id, { kind: 'direct' }),
+    joinInvite, match, command, myRooms, pausedMatches };
 }

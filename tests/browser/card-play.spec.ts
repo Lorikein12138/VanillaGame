@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test as base } from '@playwright/test';
-import type { Locator, Page, Request } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
 import type { RoomView } from '../../src/shared/platform.ts';
 import { cardGame, cardLabel, cardPlayModule, playCard, tidyTable } from '../fixtures/card-play.ts';
+import { center, pointer } from '../fixtures/browser-pointer.ts';
 import { startRoomFixture } from '../fixtures/rooms.ts';
 
 const board = (page: Page) => page.getByRole('region', { name: '对局', exact: true });
@@ -12,58 +13,6 @@ const drop = (page: Page) => board(page).locator('.card-drop');
 const preview = (page: Page) => page.locator('.card-preview');
 const actionRoute = '**/api/rooms/*/actions';
 const moveCommand = (expectedRevision: number, move: object) => ({ action: 'move', expectedRevision, move, commandId: randomUUID() });
-
-type Point = { x: number; y: number };
-
-async function center(locator: Locator): Promise<Point> {
-  await locator.scrollIntoViewIfNeeded();
-  const bounds = await locator.boundingBox();
-  expect(bounds).not.toBeNull();
-  return { x: Math.round(bounds!.x + bounds!.width / 2), y: Math.round(bounds!.y + bounds!.height / 2) };
-}
-
-async function pointer(page: Page, isMobile: boolean) {
-  const cdp = isMobile ? await page.context().newCDPSession(page) : undefined;
-  let position: Point;
-  return {
-    async start(point: Point) {
-      position = point;
-      if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
-      else {
-        await page.mouse.move(point.x, point.y);
-        await page.mouse.down();
-      }
-    },
-    async move(point: Point) {
-      if (cdp) {
-        for (const fraction of [.25, .5, .75, 1]) {
-          const next = {
-            x: Math.round(position.x + (point.x - position.x) * fraction),
-            y: Math.round(position.y + (point.y - position.y) * fraction),
-          };
-          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [next] });
-        }
-      } else await page.mouse.move(point.x, point.y, { steps: 4 });
-      position = point;
-    },
-    async end() {
-      if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      else await page.mouse.up();
-    },
-    async addFinger(point: Point) {
-      await cdp!.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [
-        { ...position, id: 0 }, { ...point, id: 1 },
-      ] });
-    },
-    async cancel() {
-      if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
-      else {
-        await page.keyboard.press('Escape');
-        await page.mouse.up();
-      }
-    },
-  };
-}
 
 interface CardRoom {
   friend: Page;

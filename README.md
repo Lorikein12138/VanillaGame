@@ -1,6 +1,15 @@
 # VanillaGame
 
-VanillaGame 是一个可自托管的浏览器桌游平台。目前提供大厅、游客会话、邮箱账号、战绩可见性设置和管理后台。生产游戏目录初始为空。接入并启用游戏模块后，玩家可创建公开或私密房间、用邀请码入座，或通过匹配补入公开房间。房间阶段覆盖准备、开局与座位锁定，游戏模块定义回合和赛果。支持跨时间续局的模块允许原房主暂停并保存对局，从「账户 → 待续对局」重开，向原玩家分发本轮邀请。原房主可先继续，缺席玩家仍可用本轮邀请和原身份回到原座。
+VanillaGame 是一个可自托管的浏览器桌游平台，提供大厅、游客会话、邮箱账号、战绩可见性设置和管理后台。启用游戏后，玩家可创建公开或私密房间、用邀请码入座，或通过匹配补入公开房间。房间阶段覆盖准备、开局与座位锁定，游戏模块定义回合和赛果。支持跨时间续局的模块允许原房主暂停并保存对局，从「账户 → 待续对局」重开，向原玩家分发本轮邀请。原房主可先继续，缺席玩家仍可用本轮邀请和原身份回到原座。
+
+## 游戏目录
+
+《纸路双线》支持 2–6 人。新部署中游戏默认停用，管理员登录后在「管理后台 → 游戏模块」启用，随后玩家可从大厅创建房间或快速匹配。
+
+- 每人起手 5 张。轮到你时，可把数字牌按同色或同数字打到任一路。封路牌只能按同色打出，并封锁该路线至下一位玩家的回合结束。封路牌在路顶时，只能用同色牌覆盖。
+- 可将牌拖到合法路线，也可点按或用键盘操作。只有一条合法路线时直接出牌，两条都合法时选择其中一条。
+- 无牌可出时摸一张并结束回合。摸牌堆耗尽后洗回已覆盖的牌，两路当前的顶牌留在桌面。仍无牌可摸时跳过。
+- 最先出完手牌获胜。全桌都无法出牌或摸牌时，手牌最少者获胜，并列最少者打平。房主可暂停，恢复时从原回合继续。
 
 ## 本机启动
 
@@ -30,7 +39,7 @@ docker compose up -d --build --wait
 
 游戏模块可在 `defineGame` 的 `rules.options` 声明布尔、枚举和带上下限的整数选项。房间按创建时的游戏版本读取选项定义与默认值，开局时 `setup({ options })` 收到房主已保存的值。模块把续局所需的玩法写入 `state`，恢复对局时继续读取这份状态。调整选项定义、默认值或用途时发布新版本。
 
-卡牌模块可在 `viewerState` 返回 `cardPlay: { hand: [...] }`。只填写当前席位能看到的牌，每张牌提供稳定的 `id` 和牌面 `label`。把可出的牌通过 `actionId` 关联到同一快照的 `actions`。默认牌桌支持拖放、点按和键盘出牌，未关联的动作继续显示为普通按钮。自定义牌桌可导入 `src/web/card-play.tsx` 的 `CardPlay`，传入手牌、当前动作、房间修订和面板的提交函数及忙状态。所有出牌由模块的 `applyMove` 校验并更新对局。
+卡牌模块可在 `viewerState` 返回 `cardPlay: { hand: [...] }`。只填写当前席位能看到的牌，每张牌提供稳定的 `id` 和牌面 `label`。默认牌桌通过 `actionId` 将一张牌关联到同一快照的动作，支持拖放、点按和键盘出牌。自定义牌桌可导入 `src/web/card-play.tsx` 的 `CardPlay`，传入手牌、当前动作、房间修订、提交函数和忙状态，并用 `targets` 声明落点、用 `renderCard` 渲染统一的手牌和拖动预览。每张牌可用 `targetActions: [{ targetId, actionId }]` 将合法落点分别关联到独立动作，其余动作通过 `CardActions` 显示为普通按钮。模块在 `applyMove` 中校验座位、牌和落点并更新对局。
 
 ```sh
 npm run lint
@@ -39,8 +48,8 @@ npm test
 npm run build
 ```
 
-- `npm run test:integration` 需要显式设置 `TEST_DATABASE_URL` 指向独立测试数据库。用例为每次运行创建并清理随机测试 schema，覆盖会话、邮箱流程、房间权限、并发占座、房间同步、玩法校验和规则版本冲突、旧房间迁移、游戏停用、暂停续局和过期清理。
-- 浏览器测试使用单独保留的 Compose 项目。启动时设置供测试登录的 `ADMIN_EMAIL` 和 `ADMIN_PASSWORD`。运行 `npm run build` 和 `npx playwright install chromium`，设置 `BROWSER_BASE_URL`、`BROWSER_ADMIN_EMAIL`、`BROWSER_ADMIN_PASSWORD` 和 `TEST_DATABASE_URL`，再运行 `npm run test:browser`。房间用例另启动一个只注册测试模块的临时实例，在随机测试 schema 中运行。Windows 可用 `PLAYWRIGHT_CHANNEL=msedge` 选用已安装的 Edge。
+- `npm run test:integration` 需要显式设置 `TEST_DATABASE_URL` 指向独立测试数据库。用例为每次运行创建并清理随机测试 schema，覆盖会话、邮箱流程、房间权限、并发占座、私有手牌投影、玩法校验和规则版本冲突、旧房间迁移、游戏停用、暂停续局和赛果。
+- 浏览器测试使用单独保留的 Compose 项目。启动时设置供测试登录的 `ADMIN_EMAIL` 和 `ADMIN_PASSWORD`。运行 `npm run build` 和 `npx playwright install chromium`，设置 `BROWSER_BASE_URL`、`BROWSER_ADMIN_EMAIL`、`BROWSER_ADMIN_PASSWORD` 和 `TEST_DATABASE_URL`，再运行 `npm run test:browser`。房间用例在随机测试 schema 中启动临时应用实例，覆盖测试模块和生产注册的《纸路双线》。Windows 可用 `PLAYWRIGHT_CHANNEL=msedge` 选用已安装的 Edge。
 - 调用写 API 时需提供与 `PUBLIC_URL` 一致的 `Origin` 和 `Content-Type: application/json`。
 
 ## 持续集成
@@ -55,7 +64,7 @@ npm run build
 | `unit-tests` | 单元测试 |
 | `integration-tests` | 独立 PostgreSQL 上的 API、状态与并发集成测试 |
 | `browser-tests` | 独立 PostgreSQL 与实际应用上的桌面和移动端交互 |
-| `docker-smoke` | Compose 构建、服务启动、健康检查和重启后会话恢复 |
+| `docker-smoke` | Compose 构建和健康检查、启用《纸路双线》并开局、重启后恢复会话和对局 |
 
 分支使用 `类型/小写描述`，PR 和提交标题使用 `类型(范围): 中文描述`，提交只写标题。新增可构建、可运行或可部署的功能时，在同一个 PR 更新对应 CI 检查。
 

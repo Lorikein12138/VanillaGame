@@ -51,7 +51,7 @@ export const roomFixtureModules = [olderFixtureGame, fixtureGame].map((game) => 
 }));
 
 export async function startRoomFixture(
-  serveWeb = false, gameModules: readonly GameModule[] = roomFixtureModules, prepare?: (pool: Pool) => Promise<void>,
+  serveWeb = false, gameModules: readonly GameModule[] | 'registered' = roomFixtureModules, prepare?: (pool: Pool) => Promise<void>,
 ) {
   const databaseUrl = process.env.TEST_DATABASE_URL;
   if (!databaseUrl) throw new Error('Set TEST_DATABASE_URL to a PostgreSQL database dedicated to tests.');
@@ -69,9 +69,9 @@ export async function startRoomFixture(
     PUBLIC_URL: 'http://127.0.0.1',
   });
 
-  async function listen(modules: readonly GameModule[], port = 0) {
+  async function listen(modules: typeof gameModules, port = 0) {
     app = await createApp({
-      config, pool, gameModules: modules,
+      config, pool, gameModules: modules === 'registered' ? undefined : modules,
       webRoot: new URL('../../dist/web/', import.meta.url),
       async deliverMail(_settings, _password, message) { outbox.push(message); },
     });
@@ -100,7 +100,7 @@ export async function startRoomFixture(
     await migrate(pool);
     await bootstrapAdmin(pool, fixtureAdmin);
     const origin = await listen(gameModules);
-    async function restart(modules: readonly GameModule[] = gameModules) {
+    async function restart(modules = gameModules) {
       await app?.close();
       app = undefined;
       await pool.end();

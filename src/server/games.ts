@@ -5,9 +5,10 @@ import type { GameOptions, GameSummary } from '../shared/platform.ts';
 import type { Auth } from './auth.ts';
 import type { GameModule } from './game-module.ts';
 import { registerGameOptions } from './game-options.ts';
+import { paperPathsModule } from './paper-paths.ts';
 import { HttpError, parse } from './schemas.ts';
 
-export const registeredGames: readonly GameModule[] = [];
+export const registeredGames: readonly GameModule[] = [paperPathsModule];
 
 export function gameSummary(module: GameModule): GameSummary {
   const { id, version, default: isDefault, name, minPlayers, maxPlayers } = module.summary;

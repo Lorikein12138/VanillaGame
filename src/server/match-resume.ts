@@ -1,0 +1,79 @@
+import type { Pool, PoolClient } from 'pg';
+import type { GameModule, GameSeat } from './game-module.ts';
+import { checkCommand, recordCommand, requireMatch } from './matches.ts';
+import type { MatchState, ResumeCommand } from './matches.ts';
+import { HttpError } from './schemas.ts';
+import { digestToken, newToken } from './security.ts';
+import { transaction } from './database.ts';
+
+type ResumeSeat = GameSeat & { returnedEpoch: number };
+
+export function resumeExpired() {
+  return new HttpError(410, 'MATCH_RESUME_EXPIRED', '此对局的续局期限已过。');
+}
+
+export async function continueMatch(
+  client: PoolClient, roomId: string, match: MatchState | null, game: GameModule, seats: ResumeSeat[],
+  actorId: string, revision: number, command: ResumeCommand, pausedMatchHours?: number,
+) {
+  requireMatch(match);
+  if (match.hostId !== actorId) throw new HttpError(403, 'HOST_REQUIRED', '只有原房主可执行此操作。');
+  const receipt = await checkCommand(client, match.id, actorId, revision, command);
+  if (!receipt) return { changed: false };
+  if (match.finish) throw new HttpError(409, 'MATCH_FINISHED', '此局已经结束。');
+  const continuation = game.crossSession;
+  if (!continuation) throw new HttpError(409, 'MATCH_RESUME_UNSUPPORTED', '这个版本不支持跨时间续局。');
+
+  let code: string | undefined;
+  const action = command.action;
+  if (action === 'pause' && match.phase === 'active') {
+    const { rows: [paused] } = await client.query<{ pause_epoch: number; pause_expires_at: Date }>(`UPDATE matches
+      SET phase = 'paused', pause_epoch = pause_epoch + 1, resume_invite_revision = NULL,
+          pause_expires_at = clock_timestamp() + make_interval(hours => $2)
+      WHERE id = $1 RETURNING pause_epoch, pause_expires_at`, [match.id, pausedMatchHours]);
+    match.phase = 'paused';
+    match.pauseEpoch = paused.pause_epoch;
+    match.inviteRevision = null;
+    match.deadline = paused.pause_expires_at.toISOString();
+    await client.query('UPDATE rooms SET invitation_digest = NULL WHERE id = $1', [roomId]);
+    await client.query('UPDATE room_members SET returned_epoch = $3 WHERE room_id = $1 AND principal_id = $2',
+      [roomId, actorId, match.pauseEpoch]);
+    seats.find((seat) => seat.id === actorId)!.returnedEpoch = match.pauseEpoch;
+  } else if (action === 'resume' && match.phase === 'reopening') {
+    const returning = seats.map(({ id, seat, returnedEpoch }) => ({ id, seat, returned: returnedEpoch === match.pauseEpoch }));
+    if (continuation.restore) match.state = continuation.restore(match.state, returning);
+    await client.query("UPDATE matches SET phase = 'active', pause_expires_at = NULL, state = $2::jsonb WHERE id = $1",
+      [match.id, JSON.stringify(match.state)]);
+    match.phase = 'active';
+    match.deadline = null;
+  } else if ((action === 'reopen' && match.phase === 'paused') || (action === 'rotate-resume-invite' && match.pauseEpoch > 0
+      && (match.phase === 'reopening' || (match.phase === 'active' && seats.some((seat) => seat.returnedEpoch !== match.pauseEpoch))))) {
+    if (action === 'reopen') match.phase = 'reopening';
+    match.inviteRevision = revision + 1;
+    await client.query('UPDATE matches SET phase = $2, resume_invite_revision = $3 WHERE id = $1',
+      [match.id, match.phase, match.inviteRevision]);
+    code = newToken();
+    await client.query('UPDATE rooms SET invitation_digest = $2 WHERE id = $1', [roomId, digestToken(code)]);
+  } else {
+    throw new HttpError(409, 'MATCH_PHASE_CHANGED', '当前对局状态无法执行此操作。');
+  }
+
+  await recordCommand(client, receipt);
+  return { changed: true, code };
+}
+
+export async function clearExpiredMatches(pool: Pool) {
+  return transaction(pool, async (client) => {
+    const { rows } = await client.query<{ id: string }>(`SELECT r.id FROM matches m
+      JOIN rooms r ON r.id = m.room_id
+      WHERE m.pause_expires_at <= statement_timestamp()
+      ORDER BY m.pause_expires_at, m.room_id LIMIT 32 FOR UPDATE OF r SKIP LOCKED`);
+    if (!rows.length) return [];
+    // The candidate query can wait for a newer row version. Recheck the match after locking its room.
+    const { rows: removed } = await client.query<{ id: string }>(`DELETE FROM rooms r USING matches m
+      WHERE r.id = ANY($1::uuid[]) AND m.room_id = r.id AND m.finished_at IS NULL
+        AND m.phase IN ('paused', 'reopening') AND m.pause_expires_at <= clock_timestamp()
+      RETURNING r.id`, [rows.map(({ id }) => id)]);
+    return removed.map(({ id }) => id);
+  });
+}

@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { limits } from '../shared/platform.ts';
-import type { GameSummary, Player, RoomView, RoomVisibility, Session } from '../shared/platform.ts';
+import type { GameSummary, MatchContinuation, Player, ResumeAction, RoomView, RoomVisibility, Session } from '../shared/platform.ts';
 import { AuthPage } from './account.tsx';
 import { ApiError, api, errorText, field, useQuery, useTask } from './api.ts';
-import { Dropdown, Feedback, Page } from './components.tsx';
-import { MatchPanel } from './matches.tsx';
+import { Dropdown, Feedback, Page, PauseDeadline } from './components.tsx';
+import { MatchPanel, useMatchCommand } from './matches.tsx';
 
 export const roomUrl = (id: string) => `/?view=room&id=${encodeURIComponent(id)}`;
 
@@ -71,14 +71,24 @@ function inviteCode(value: string) {
   }
 }
 
+function inviteFragment() {
+  return new URLSearchParams(location.hash.slice(1)).get('code') || '';
+}
+
 export function InvitePage({ player, loading, onPlayer }: {
   player: Player | null;
   loading: boolean;
   onPlayer: (player: Player | null) => void;
 }) {
   const task = useTask();
-  const [code, setCode] = useState(() => new URLSearchParams(location.hash.slice(1)).get('code') || '');
+  const [code, setCode] = useState(inviteFragment);
   const [loggingIn, setLoggingIn] = useState(false);
+  const returning = new URLSearchParams(location.search).get('kind') === 'resume';
+  useEffect(() => {
+    const syncCode = () => setCode(inviteFragment());
+    window.addEventListener('hashchange', syncCode);
+    return () => window.removeEventListener('hashchange', syncCode);
+  }, []);
   if (loggingIn) return <AuthPage view="login" onLogin={(next) => {
     onPlayer(next);
     setLoggingIn(false);
@@ -89,23 +99,29 @@ export function InvitePage({ player, loading, onPlayer }: {
     void task.run(async () => {
       const credential = inviteCode(code);
       if (!credential) throw new Error('请输入有效的邀请码或邀请链接。');
+      if (returning && !player) throw new Error('请登录开局时使用的账号，或使用保留原游客会话的浏览器。');
       if (!player) onPlayer((await api<Session>('/auth/guest', 'POST', {})).player);
       const room = await api<RoomView>('/rooms/join-invite', 'POST', { code: credential });
       location.replace(roomUrl(room.id));
     });
   }
 
-  return <Page title="加入邀请房间">
+  return <Page title={returning ? '返回原座' : '加入邀请房间'}>
     <div className="panel form-panel">
       <Feedback error={task.error} />
+      {returning && <p className="description">请登录开局时使用的账号，或使用保留原游客会话的浏览器。</p>}
       {loading ? <p role="status">正在读取会话…</p> : <form onSubmit={submit}>
         <fieldset disabled={task.busy}>
           <label className="field">邀请码或邀请链接
             <input required maxLength={512} autoComplete="off" spellCheck={false} value={code} onChange={(event) => setCode(event.target.value)} />
           </label>
           <div className="room-actions">
-            <button className="primary" type="submit">{player ? '接受邀请' : '以游客身份接受邀请'}</button>
-            {player?.kind !== 'account' && <button className="soft-button" type="button" onClick={() => setLoggingIn(true)}>登录账号</button>}
+            {(!returning || player) && <button className="primary" type="submit">
+              {returning ? '返回原座' : player ? '接受邀请' : '以游客身份接受邀请'}
+            </button>}
+            {(returning || player?.kind !== 'account') && <button className="soft-button" type="button" onClick={() => setLoggingIn(true)}>
+              {player?.kind === 'account' ? '切换账号' : '登录账号'}
+            </button>}
           </div>
         </fieldset>
       </form>}
@@ -128,17 +144,24 @@ function RoomEnded({ end }: { end: RoomEnd }) {
   </dialog>;
 }
 
-function useRoom(id: string) {
+function useRoom(id: string, viewerId: string) {
   const [room, setRoom] = useState<RoomView>();
   const [end, setEnd] = useState<RoomEnd>();
   const [reconnecting, setReconnecting] = useState(false);
   const [error, setError] = useState('');
   const [attempt, retry] = useState(0);
+  const current = useRef<RoomView>(undefined);
+  const minimumEpoch = useRef(0);
 
-  function update(snapshot: RoomView, fromStream = false) {
-    setRoom((current) => !current || snapshot.revision > current.revision
-      || (fromStream && snapshot.revision === current.revision) ? snapshot : current);
-  }
+  const update = useCallback((snapshot: RoomView, allowEqual = false) => {
+    const last = current.current;
+    if (snapshot.viewerId !== viewerId || snapshot.id.toLowerCase() !== id.toLowerCase() || snapshot.pauseEpoch < minimumEpoch.current
+      || (last && (snapshot.pauseEpoch < last.pauseEpoch || snapshot.revision < last.revision))) return;
+    if (!last || allowEqual || snapshot.revision > last.revision) {
+      current.current = snapshot;
+      setRoom(snapshot);
+    }
+  }, [id, viewerId]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -153,13 +176,24 @@ function useRoom(id: string) {
       events = undefined;
     }
 
-    api<RoomView>(`/rooms/${encodeURIComponent(id)}`, 'GET', undefined, request.signal).then((initial) => {
+    const path = `/rooms/${encodeURIComponent(id)}`;
+    async function load(previousGeneration?: number) {
+      const initial = await api<RoomView>(path, 'GET', undefined, request.signal);
       if (request.signal.aborted) return;
-      update(initial);
-      const path = `/api/rooms/${encodeURIComponent(id)}/events?generation=${initial.generation}`;
+      if (previousGeneration !== undefined && previousGeneration !== initial.generation) {
+        setEnd({ code: 'GAME_DISABLED', message: '管理员已停用此游戏，房间现已关闭访问。' });
+        return;
+      }
+      if (initial.viewerId !== viewerId) {
+        setEnd({ code: 'SESSION_REQUIRED', message: '会话已变化，请重新进入房间。' });
+        return;
+      }
+      update(initial, true);
+      const { generation, pauseEpoch } = current.current ?? initial;
+      const eventPath = `/api${path}/events?generation=${generation}&epoch=${pauseEpoch}`;
 
       function connectEvents() {
-        const source = new EventSource(path);
+        const source = new EventSource(eventPath);
         events = source;
         source.onopen = () => {
           if (events !== source) return;
@@ -185,31 +219,43 @@ function useRoom(id: string) {
           if (events !== source) return;
           closeEvents();
           setReconnecting(false);
-          setEnd(JSON.parse(event.data) as RoomEnd);
+          const terminal = JSON.parse(event.data) as RoomEnd;
+          if (terminal.code === 'MATCH_EPOCH_CHANGED') {
+            minimumEpoch.current = Math.max(minimumEpoch.current, pauseEpoch + 1);
+            if ((current.current?.pauseEpoch ?? -1) < minimumEpoch.current) setRoom(undefined);
+            void load(generation).catch(failed);
+          } else {
+            setEnd(terminal);
+          }
         });
       }
 
       connectEvents();
-    }).catch((failure: unknown) => {
+    }
+
+    function failed(failure: unknown) {
       if (request.signal.aborted) return;
-      if (failure instanceof ApiError && ['GAME_DISABLED', 'GAME_VERSION_UNAVAILABLE', 'INVALID_INPUT', 'ROOM_NOT_FOUND', 'SESSION_REQUIRED'].includes(failure.code)) {
+      if (failure instanceof ApiError && ['GAME_DISABLED', 'GAME_VERSION_UNAVAILABLE', 'INVALID_INPUT', 'ROOM_NOT_FOUND',
+        'SESSION_REQUIRED', 'MATCH_RESUME_EXPIRED'].includes(failure.code)) {
         setEnd({ code: failure.code, message: failure.message });
       } else setError(errorText(failure));
-    });
+    }
+
+    void load(current.current?.generation).catch(failed);
     return () => {
       request.abort();
       closeEvents();
     };
-  }, [id, attempt]);
+  }, [id, viewerId, attempt, update]);
 
   return { room, update, end, reconnecting, error, retry: () => { setError(''); retry((current) => current + 1); } };
 }
 
-function InviteLink({ link }: { link: string }) {
+function InviteLink({ link, label = '邀请链接', copy = '复制链接' }: { link: string; label?: string; copy?: string }) {
   const task = useTask();
   const input = useRef<HTMLInputElement>(null);
   return <div className="room-controls">
-    <label className="field">邀请链接
+    <label className="field">{label}
       <input ref={input} readOnly value={link} onFocus={(event) => event.currentTarget.select()} />
     </label>
     <button className="soft-button" type="button" disabled={task.busy} onClick={() => void task.run(async () => {
@@ -218,22 +264,84 @@ function InviteLink({ link }: { link: string }) {
         await navigator.clipboard.writeText(link);
       } catch {
         input.current?.focus();
-        throw new Error('请手动复制已选中的邀请链接。');
+        throw new Error('请手动复制已选中的内容。');
       }
-      return '邀请链接已复制。';
-    })}>复制链接</button>
+      return `${label}已复制。`;
+    })}>{copy}</button>
     <Feedback error={task.error} notice={task.notice} />
   </div>;
 }
 
-export function RoomPage({ id, player }: { id: string; player: Player | null }) {
-  const { room, update, end, reconnecting, error, retry } = useRoom(id);
+const continuationStatus: Record<MatchContinuation['phase'], string> = {
+  active: '已继续对局，座位已锁定。',
+  paused: '对局已暂停。',
+  reopening: '房间已重开，原玩家正在回席。',
+  finished: '对局已结束。',
+};
+
+function ResumeControls({ room, continuation, update, isHost }: {
+  room: RoomView;
+  continuation: MatchContinuation;
+  update: (snapshot: RoomView) => void;
+  isHost: boolean;
+}) {
+  const [invite, setInvite] = useState<{ epoch: number; revision: number; code: string }>();
+  const task = useMatchCommand<
+    { action: ResumeAction; expectedRevision: number; commandId: string },
+    RoomView | { room: RoomView; code: string }
+  >(room, update, (result) => {
+    if ('code' in result) {
+      update(result.room);
+      const revision = result.room.continuation?.inviteRevision;
+      const epoch = result.room.pauseEpoch;
+      if (revision !== undefined && result.room.id === room.id && result.room.viewerId === room.viewerId) {
+        setInvite((previous) => previous && previous.revision > revision ? previous : { epoch, revision, code: result.code });
+      }
+    } else update(result);
+  });
+  const code = invite && invite.epoch === room.pauseEpoch && invite.revision === continuation.inviteRevision
+    && task.pending?.action !== 'rotate-resume-invite' ? invite.code : undefined;
+  const controlsDisabled = task.busy || !!task.pending;
+  const { phase, canPause, canRotateInvite, viewerReturned, deadline, absence } = continuation;
+  const waiting = phase === 'paused' || phase === 'reopening';
+  const showWaiting = absence === 'wait-for-return' && (waiting
+    || (phase === 'active' && room.pauseEpoch > 0 && continuation.returned.length < room.members.length));
+  if (!waiting && !showWaiting && !canPause && !task.pending && !task.error) return null;
+  return <div className="room-controls">
+    {deadline && <PauseDeadline deadline={deadline} />}
+    {showWaiting && <p className="description">轮到缺席玩家时，对局会等待该玩家回席。</p>}
+    {!isHost && !viewerReturned && phase !== 'finished' && <p>
+      {phase === 'paused' ? '请等待原房主重开房间。' : <>请向原房主索取本轮邀请，<a href="/?view=invite&kind=resume">返回原座</a>。</>}
+    </p>}
+    {viewerReturned && !isHost && phase === 'reopening' && <p>已回到原座，等待房主继续。</p>}
+    <Feedback error={task.error} />
+    <div className="room-actions">
+      {canPause && <button className="soft-button" type="button" disabled={controlsDisabled}
+        onClick={() => task.submit({ action: 'pause' })}>暂停并保存</button>}
+      {isHost && phase === 'paused' && <button className="primary" type="button" disabled={controlsDisabled}
+        onClick={() => task.submit({ action: 'reopen' })}>重开房间</button>}
+      {isHost && phase === 'reopening' && <button className="primary" type="button" disabled={controlsDisabled}
+        onClick={() => task.submit({ action: 'resume' })}>继续对局</button>}
+      {canRotateInvite && <button className="soft-button" type="button" disabled={controlsDisabled}
+        onClick={() => task.submit({ action: 'rotate-resume-invite' })}>更新续局邀请</button>}
+      {task.pending && !task.busy && <button className="soft-button" type="button" onClick={task.retry}>重试续局操作</button>}
+    </div>
+    {code && <>
+      <InviteLink link={new URL(`/?view=invite&kind=resume#code=${code}`, location.origin).href} label="续局邀请链接" />
+      <InviteLink link={code} label="续局邀请码" copy="复制邀请码" />
+    </>}
+  </div>;
+}
+
+export function RoomPage({ id, player }: { id: string; player: Player }) {
+  const { room, update, end, reconnecting, error, retry } = useRoom(id, player.id);
   const task = useTask();
   const [invite, setInvite] = useState('');
   const me = room?.members.find((member) => member.id === player?.id);
   const isHost = Boolean(me && room?.hostId === me.id);
   const waiting = room?.status === 'waiting';
-  const needsSetup = room?.status === 'started' && !room.match;
+  const continuation = room?.continuation;
+  const needsSetup = room?.status === 'started' && !room.match && !continuation;
   const allReady = Boolean(room && room.members.length >= room.game.minPlayers && room.members.every((member) => member.id === room.hostId || member.ready));
 
   function run(action: string, input: object = {}) {
@@ -259,14 +367,18 @@ export function RoomPage({ id, player }: { id: string; player: Player | null }) 
             <span aria-label="已入座和总座位数">{room.members.length} / {room.capacity}</span>
           </header>
           {reconnecting && <p role="status">连接中断，正在重连…</p>}
-          <p className="room-status" role="status">{waiting ? '等候开局' : needsSetup ? '座位已锁定，等待房主初始化对局。' : '已开局，座位已锁定。'}</p>
+          <p className="room-status" role="status">{waiting ? '等候开局' : needsSetup ? '座位已锁定，等待房主初始化对局。'
+            : room.pauseEpoch > 0 && continuation ? continuationStatus[continuation.phase] : '已开局，座位已锁定。'}</p>
+          {room.pauseEpoch > 0 && continuation && <p>已回席 {continuation.returned.length} / {room.members.length} 人</p>}
           <ul className="seat-list">
             {room.members.map((member) => <li key={member.id}>
               <div className="seat-description">
                 <span className="seat-number" aria-label={`${member.seat} 号座`}>{member.seat}</span>
                 <div>
                   <strong>{member.name}{member.id === me?.id ? '（你）' : ''}</strong>
-                  <p>{room.hostId === member.id ? '房主' : member.ready ? '已准备' : '未准备'}</p>
+                  <p>{room.pauseEpoch > 0 && continuation
+                    ? `${room.hostId === member.id ? '房主 · ' : ''}${continuation.returned.includes(member.id) ? '已回席' : '尚未回席'}`
+                    : room.hostId === member.id ? '房主' : member.ready ? '已准备' : '未准备'}</p>
                 </div>
               </div>
               {waiting && isHost && member.id !== me?.id && <div className="room-actions">
@@ -285,8 +397,9 @@ export function RoomPage({ id, player }: { id: string; player: Player | null }) 
             </div>
           </div>}
           {needsSetup && isHost && <button className="primary" type="button" disabled={task.busy} onClick={() => run('start')}>初始化对局</button>}
+          {continuation && <ResumeControls room={room} continuation={continuation} update={update} isHost={isHost} />}
         </section>
-        {room.match && room.viewerId === player?.id && <MatchPanel key={`${room.match.id}:${room.viewerId}`} room={room} match={room.match} update={update} />}
+        {room.match && <MatchPanel key={`${room.match.id}:${room.viewerId}:${room.pauseEpoch}`} room={room} match={room.match} update={update} />}
         {waiting && isHost && <section className="panel form-panel room-settings" aria-labelledby="room-settings">
           <h2 id="room-settings">房间设置</h2>
           <RoomSettings key={JSON.stringify([room.name, room.visibility, room.capacity])} game={room.game} room={room}

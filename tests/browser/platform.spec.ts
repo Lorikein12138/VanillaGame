@@ -79,6 +79,16 @@ test('admin dropdown supports themed options, keyboard and touch at every width'
   await page.getByRole('button', { name: '登录' }).click();
   await page.getByRole('link', { name: '管理后台' }).click();
   await expect(page.getByRole('heading', { name: '游客权限和会话期限' })).toBeVisible();
+  const retention = page.getByRole('spinbutton', { name: '暂停对局（小时）' });
+  const existingRetention = await retention.inputValue();
+  await retention.fill('24');
+  await page.getByRole('button', { name: '保存平台设置' }).click();
+  await expect(page.getByText('平台设置已保存。')).toBeVisible();
+  await page.reload();
+  await expect(retention).toHaveValue('24');
+  await retention.fill(existingRetention);
+  await page.getByRole('button', { name: '保存平台设置' }).click();
+  await expect(page.getByText('平台设置已保存。')).toBeVisible();
   await expect(page.getByRole('button', { name: '发送测试邮件' })).toBeDisabled();
   await expect(page.getByRole('checkbox', { name: '启用 SMTP' })).toHaveCSS('border-radius', '5px');
 

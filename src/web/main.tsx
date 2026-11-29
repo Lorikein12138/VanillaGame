@@ -5,7 +5,7 @@ import { AdminPage } from './admin.tsx';
 import { AccountPage, AuthPage, ResultsPage, authViews } from './account.tsx';
 import type { AuthView } from './account.tsx';
 import { api, useQuery, useTask } from './api.ts';
-import { Feedback } from './components.tsx';
+import { Feedback, Page } from './components.tsx';
 import { CreateRoomPage, InvitePage, RoomPage, roomUrl } from './rooms.tsx';
 import brandMark from './assets/VanillaClub.png';
 import lobbyTable from './assets/lobby-table.webp';
@@ -90,7 +90,12 @@ function App() {
   else if (view === 'admin') content = <AdminPage player={player} loading={loading} />;
   else if (view === 'create') content = <CreateRoomPage gameId={params.get('game') ?? ''} player={player} loading={loading} />;
   else if (view === 'invite') content = <InvitePage player={player} loading={loading} onPlayer={onPlayer} />;
-  else if (view === 'room') content = <RoomPage id={params.get('id') ?? ''} player={player} />;
+  else if (view === 'room') {
+    const id = params.get('id') ?? '';
+    content = loading ? <p className="page" role="status">正在读取房间…</p>
+      : player ? <RoomPage key={`${id}:${player.id}`} id={id} player={player} />
+        : <Page title="房间"><div className="panel form-panel"><p>请用有座位的原身份进入房间。</p><a href="/?view=login">登录账号</a></div></Page>;
+  }
   else if (view === 'account') content = loading
     ? <p className="page" role="status">正在读取账户…</p>
     : player ? <AccountPage player={player} onPlayer={onPlayer} /> : <AuthPage view="login" />;

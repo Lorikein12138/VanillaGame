@@ -6,6 +6,7 @@ import { z } from 'zod';
 import type { JsonValue } from '../shared/platform.ts';
 import type { Auth } from './auth.ts';
 import type { GameCatalog } from './games.ts';
+import { clearExpiredMatches } from './match-resume.ts';
 import { createRoomService } from './rooms.ts';
 import { displayName, empty, HttpError, parse, token } from './schemas.ts';
 
@@ -40,6 +41,12 @@ function jsonbValue(input: unknown): input is JsonValue {
   return true;
 }
 
+const versionedCommand = {
+  expectedRevision: z.number().int().min(1).max(2_147_483_647),
+  commandId: z.uuid(),
+};
+const streamRevision = z.coerce.number().int().min(0).max(2_147_483_647).optional();
+
 const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('settings'), ...settings }),
   z.strictObject({ action: z.enum(['transfer', 'remove']), playerId: roomId }),
@@ -47,26 +54,47 @@ const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.enum(['leave', 'start', 'invite']) }),
   z.strictObject({
     action: z.literal('move'),
-    expectedRevision: z.number().int().min(1).max(2_147_483_647),
-    commandId: z.uuid(),
+    ...versionedCommand,
     move: z.custom<JsonValue>(jsonbValue),
   }),
+  z.strictObject({ action: z.enum(['pause', 'reopen', 'resume', 'rotate-resume-invite']), ...versionedCommand }),
 ]);
 
 export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog: GameCatalog) {
   const rooms = createRoomService(pool, catalog);
   const streams = new Set<AbortController>();
   const listeners = new Map<string, Set<() => void>>();
+  let cleanup: Promise<void> | undefined;
+  let cleanupTimer: NodeJS.Timeout | undefined;
 
   function publish(id: string) {
     for (const wake of listeners.get(id.toLowerCase()) ?? []) wake();
   }
 
+  function cleanUp() {
+    cleanup ??= clearExpiredMatches(pool).then((ids) => ids.forEach(publish)).catch(() => {
+      app.log.error('Could not clear expired matches');
+    }).finally(() => { cleanup = undefined; });
+    return cleanup;
+  }
+
+  app.addHook('onReady', async () => {
+    await cleanUp();
+    cleanupTimer = globalThis.setInterval(() => void cleanUp(), 30_000).unref();
+  });
+
   app.addHook('preClose', async () => {
+    globalThis.clearInterval(cleanupTimer);
     for (const stream of streams) stream.abort();
+    await cleanup;
   });
 
   app.get('/api/rooms', async () => ({ rooms: await rooms.list() }));
+
+  app.get('/api/me/paused-matches', async (request) => {
+    const actor = await auth.requirePlayer(request);
+    return { matches: await rooms.pausedMatches(actor.id) };
+  });
 
   app.post('/api/rooms', async (request, reply) => {
     const actor = await auth.requirePlayer(request);
@@ -112,9 +140,10 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
     return result;
   });
 
-  app.get<{ Params: { id: string }; Querystring: { generation?: string } }>('/api/rooms/:id/events', async (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { generation?: string; epoch?: string } }>('/api/rooms/:id/events', async (request, reply) => {
     const id = parse(roomId, request.params.id).toLowerCase();
-    const generation = parse(z.coerce.number().int().min(0).max(2_147_483_647).optional(), request.query.generation);
+    const generation = parse(streamRevision, request.query.generation);
+    const epoch = parse(streamRevision, request.query.epoch);
     const stream = new AbortController();
     let changed = new AbortController();
     const notify = () => changed.abort();
@@ -136,13 +165,15 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
     async function* events() {
       let last = '';
       let observedGeneration = generation;
+      let observedEpoch = epoch;
       try {
         while (!stream.signal.aborted) {
           // Register each wait before the personalized read so a concurrent commit cannot be missed.
           changed = new AbortController();
           const actor = await auth.requirePlayer(request);
-          const room = await rooms.read(id, actor.id, observedGeneration);
+          const room = await rooms.read(id, actor.id, observedGeneration, observedEpoch);
           observedGeneration = room.generation;
+          observedEpoch = room.pauseEpoch;
           const snapshot = JSON.stringify(room);
           yield snapshot === last ? ': keepalive\n\n' : `event: room\ndata: ${snapshot}\n\n`;
           last = snapshot;

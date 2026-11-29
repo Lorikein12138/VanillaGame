@@ -1,8 +1,8 @@
 import type { FormEvent } from 'react';
 import { limits } from '../shared/platform.ts';
-import type { Player, Results, Session } from '../shared/platform.ts';
+import type { PausedMatch, Player, Results, Session } from '../shared/platform.ts';
 import { api, field, useQuery, useTask } from './api.ts';
-import { Feedback, Page } from './components.tsx';
+import { Feedback, Page, PauseDeadline } from './components.tsx';
 import { localResults, mergeResults, outcomeLabels } from './results.ts';
 
 export const authViews = ['login', 'register', 'verify', 'forgot', 'reset'] as const;
@@ -109,6 +109,29 @@ export function ResultsPage({ playerId }: { playerId: string }) {
   return <Page title={title}><ResultPanel {...query} /></Page>;
 }
 
+function PausedMatchesPanel() {
+  const { data, error } = useQuery<{ matches: PausedMatch[] }>('/me/paused-matches');
+  return <section aria-labelledby="paused-matches-heading">
+    <h2 id="paused-matches-heading">待续对局</h2>
+    <div className="panel listing">
+      <Feedback error={error} />
+      {!data && !error && <p role="status">正在读取待续对局…</p>}
+      {data?.matches.length === 0 && <p>暂无待续对局。</p>}
+      {data && data.matches.length > 0 && <ul className="game-list">
+        {data.matches.map((entry) => <li key={entry.roomId}>
+          <div>
+            <strong>{entry.roomName}</strong>
+            <p className="description">{entry.gameName} · 版本 {entry.gameVersion} · {entry.phase === 'paused' ? '已暂停' : '正在召回原玩家'}</p>
+            <PauseDeadline deadline={entry.deadline} />
+          </div>
+          {entry.available ? <a className="soft-button" href={`/?view=room&id=${encodeURIComponent(entry.roomId)}`}>打开对局</a>
+            : <p>当前不可续局</p>}
+        </li>)}
+      </ul>}
+    </div>
+  </section>;
+}
+
 export function AccountPage({ player, onPlayer }: { player: Player; onPlayer: (player: Player | null) => void }) {
   const results = useQuery<Results>('/me/results');
   const local = localResults(player.id);
@@ -161,6 +184,7 @@ export function AccountPage({ player, onPlayer }: { player: Player; onPlayer: (p
         </div>
         <ResultPanel data={visibleResults} error={results.error} />
       </section>
+      <PausedMatchesPanel key={player.id} />
     </div>
   </Page>;
 }

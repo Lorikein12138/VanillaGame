@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
+import type { Pool } from 'pg';
 import type { GameSummary } from '../../src/shared/platform.ts';
 import { createApp } from '../../src/server/app.ts';
 import { bootstrapAdmin } from '../../src/server/auth.ts';
@@ -22,6 +23,7 @@ const fixtureState = z.strictObject({
 const countMove = z.strictObject({ operation: z.literal('count'), step: z.literal(1) });
 
 export const roomFixtureModules = [olderFixtureGame, fixtureGame].map((game) => defineGame(game, {
+  crossSession: { absence: 'wait-for-return' },
   parseState: (state) => fixtureState.parse(state),
   parseMove: (move) => countMove.safeParse(move).data,
   setup: ({ seats, random }) => ({
@@ -48,7 +50,9 @@ export const roomFixtureModules = [olderFixtureGame, fixtureGame].map((game) => 
   })) : null,
 }));
 
-export async function startRoomFixture(serveWeb = false, gameModules: readonly GameModule[] = roomFixtureModules) {
+export async function startRoomFixture(
+  serveWeb = false, gameModules: readonly GameModule[] = roomFixtureModules, prepare?: (pool: Pool) => Promise<void>,
+) {
   const databaseUrl = process.env.TEST_DATABASE_URL;
   if (!databaseUrl) throw new Error('Set TEST_DATABASE_URL to a PostgreSQL database dedicated to tests.');
   const root = connect(databaseUrl);
@@ -92,6 +96,7 @@ export async function startRoomFixture(serveWeb = false, gameModules: readonly G
   try {
     await root.query(`CREATE SCHEMA ${schema}`);
     created = true;
+    await prepare?.(pool);
     await migrate(pool);
     await bootstrapAdmin(pool, fixtureAdmin);
     const origin = await listen(gameModules);

@@ -18,8 +18,10 @@ export function client(origin: string) {
     assert.equal(response.status, 200);
     return (await response.json() as Session).player!;
   }
-  async function* events(id: string, generation: number, signal: AbortSignal) {
-    const response = await fetch(`${origin}/api/rooms/${id}/events?generation=${generation}`, {
+  async function* events(id: string, generation: number, signal: AbortSignal, epoch?: number) {
+    const url = new URL(`/api/rooms/${id}/events?generation=${generation}`, origin);
+    if (epoch !== undefined) url.searchParams.set('epoch', String(epoch));
+    const response = await fetch(url, {
       headers: { cookie }, signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
     });
     assert.match(response.headers.get('content-type') ?? '', /^text\/event-stream/);

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentType } from 'react';
-import type { GameView, JsonValue, RoomView } from '../shared/platform.ts';
+import type { GameView, JsonValue, MatchDecision, RoomView } from '../shared/platform.ts';
+import { riskGame } from '../shared/risk-300.ts';
 import { ApiError, api, useTask } from './api.ts';
 import { CardActions, CardPlay } from './card-play.tsx';
 import { Feedback } from './components.tsx';
 import { outcomeLabels, rememberResult } from './results.ts';
+import { RiskPanel } from './risk-300.tsx';
 
 export interface GamePanelProps {
   view: GameView;
@@ -12,9 +14,13 @@ export interface GamePanelProps {
   submit(move: JsonValue): void;
   busy: boolean;
   members: RoomView['members'];
+  viewerId: string;
+  decision?: MatchDecision;
 }
 
-const gamePanels: readonly { gameId: string; version: string; panel: ComponentType<GamePanelProps> }[] = [];
+const gamePanels: readonly { gameId: string; version: string; panel: ComponentType<GamePanelProps> }[] = [
+  { gameId: riskGame.id, version: riskGame.version, panel: RiskPanel },
+];
 
 function DefaultGamePanel({ view, revision, submit, busy }: GamePanelProps) {
   return <>
@@ -115,7 +121,8 @@ export function MatchPanel({ room, match, update }: {
   return <section className="panel listing match-panel" aria-labelledby="match-heading">
     <h2 id="match-heading">对局</h2>
     <Feedback error={task.error} />
-    <GamePanel view={match.view} revision={room.revision} members={room.members}
+    <GamePanel view={match.view} revision={room.revision} members={room.members} viewerId={room.viewerId}
+      decision={match.status === 'active' ? match.decision : undefined}
       submit={submit} busy={task.busy || !!task.pending || match.status === 'finished'} />
     {task.pending && !task.busy && <button className="soft-button" type="button" onClick={task.retry}>重试操作</button>}
     {result && <p role="status">本局{outcomeLabels[result.outcome]}</p>}

@@ -6,8 +6,9 @@ import type { Auth } from './auth.ts';
 import type { GameModule } from './game-module.ts';
 import { registerGameOptions } from './game-options.ts';
 import { HttpError, parse } from './schemas.ts';
+import { riskModule } from './risk-300.ts';
 
-export const registeredGames: readonly GameModule[] = [];
+export const registeredGames: readonly GameModule[] = [riskModule];
 
 export function gameSummary(module: GameModule): GameSummary {
   const { id, version, default: isDefault, name, minPlayers, maxPlayers, cover } = module.summary;

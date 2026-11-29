@@ -7,6 +7,7 @@ import { ApiError, api, errorText, field, useQuery, useTask } from './api.ts';
 import { Dropdown, Feedback, Page, PauseDeadline } from './components.tsx';
 import { GameOptionsEditor, SavedGameOptions } from './game-options.tsx';
 import { MatchPanel, useMatchCommand } from './matches.tsx';
+import { gameCover } from './game-art.ts';
 import { gameUrl, pathSegment, privateInviteUrl, roomUrl } from './routes.ts';
 
 const visibilityOptions = [
@@ -388,7 +389,9 @@ function ResumeControls({ room, continuation, update, isHost }: {
   if (!waiting && !showWaiting && !canPause && !canReturn && !sharePublic && !task.pending && !task.error) return null;
   return <div className="room-controls">
     {deadline && <PauseDeadline deadline={deadline} />}
-    {showWaiting && <p className="description">轮到缺席玩家时，对局会等待该玩家回席。</p>}
+    {showWaiting && <p className="description">{room.supportsBots
+      ? '继续对局后，AI 会暂代尚未回席的玩家。'
+      : '轮到缺席玩家时，对局会等待该玩家回席。'}</p>}
     {!isHost && !viewerReturned && phase === 'paused' && <p>请等待原房主重开房间。</p>}
     {canReturn && !publicRoom && <p>请向原房主索取本轮续局邀请。</p>}
     {viewerReturned && !isHost && phase === 'reopening' && <p>已回到原座，等待房主继续。</p>}
@@ -509,6 +512,7 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
   }
 
   const intro = room && `${room.game.name} / ${room.visibility === 'public' ? '公开房间' : '私密房间'}`;
+  const cover = room && gameCover(room.game);
   if (end || !room) return <Page title={title} intro={intro} backHref={backHref} backLabel={backHref === '/' ? '主页' : '大厅'}>
     {end ? <RoomEnded end={end} backHref={backHref} /> : <>
       <Feedback error={error || task.error} />
@@ -528,7 +532,7 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
         <a className="drawer-close" href={backHref} aria-label="返回大厅">×</a>
       </header>
       <div className="room-identity">
-        {waiting && room.game.cover && <img src={room.game.cover} alt="" />}
+        {waiting && cover && <img src={cover} alt="" />}
         <div><h1 id="room-title">{title}</h1>{intro && <p className="description">{intro}</p>}
           <p className="description">房间号 {room.number}</p></div>
       </div>
@@ -549,14 +553,14 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
                 <span className="seat-number" aria-label={`${member.seat} 号座`}>{member.seat}</span>
                 <div>
                   <strong>{member.name}{member.id === me?.id ? '（你）' : ''}</strong>
-                  <p className="seat-badge" data-ready={member.id === room.hostId || member.ready}>{room.pauseEpoch > 0 && continuation
+                  <p className="seat-badge" data-ready={member.id === room.hostId || member.ready}>{member.isBot ? 'AI' : room.pauseEpoch > 0 && continuation
                     ? `${room.hostId === member.id ? '房主 · ' : ''}${continuation.returned.includes(member.id) ? '已回席' : '尚未回席'}`
                     : room.hostId === member.id ? '房主' : member.ready ? '已准备' : '未准备'}</p>
                 </div>
               </div>
               {waiting && isHost && member.id !== me?.id && <div className="room-actions">
-                <button className="soft-button" type="button" disabled={busy} onClick={() => run('transfer', { playerId: member.id })}>转让房主</button>
-                <button className="text-button" type="button" disabled={busy} onClick={() => run('remove', { playerId: member.id })}>移出房间</button>
+                {!member.isBot && <button className="soft-button" type="button" disabled={busy} onClick={() => run('transfer', { playerId: member.id })}>转让房主</button>}
+                <button className="text-button" type="button" disabled={busy} onClick={() => run('remove', { playerId: member.id })}>{member.isBot ? '移除 AI' : '移出房间'}</button>
               </div>}
             </li>)}
             {waiting && Array.from({ length: room.capacity - room.members.length }, (_, index) => (
@@ -565,6 +569,8 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
               </li>
             ))}
           </ul>
+          {waiting && isHost && room.supportsBots && room.members.length < room.capacity &&
+            <button className="soft-button add-bot" type="button" disabled={busy} onClick={() => run('add-bot')}>添加 AI</button>}
           {gameOptions && !canEditOptions && <SavedGameOptions options={gameOptions} />}
           {waiting && me && <div className="room-controls">
             {isHost && !allReady && <p className="description">{room.members.length < room.game.minPlayers

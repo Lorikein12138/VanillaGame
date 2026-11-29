@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream';
+import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
@@ -8,6 +9,7 @@ import type { Auth } from './auth.ts';
 import type { GameCatalog } from './games.ts';
 import { clearExpiredMatches } from './match-resume.ts';
 import { createRoomService } from './rooms.ts';
+import { acquirePresence, clearPresence, releasePresence, waitingDecisions } from './room-automation.ts';
 import { displayName, empty, HttpError, maxRulesRevision, parse, token } from './schemas.ts';
 
 const roomId = z.uuid();
@@ -58,7 +60,7 @@ const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.enum(['transfer', 'remove']), playerId: roomId }),
   z.strictObject({ action: z.literal('ready'), ready: z.boolean(), expectedRulesRevision: expectedRulesRevision.optional() }),
   z.strictObject({ action: z.literal('start'), expectedRulesRevision: expectedRulesRevision.optional() }),
-  z.strictObject({ action: z.enum(['leave', 'invite']) }),
+  z.strictObject({ action: z.enum(['leave', 'invite', 'add-bot']) }),
   z.strictObject({
     action: z.literal('move'),
     ...versionedCommand,
@@ -73,27 +75,49 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
   const listeners = new Map<string, Set<() => void>>();
   let cleanup: Promise<void> | undefined;
   let cleanupTimer: NodeJS.Timeout | undefined;
+  let automation: Promise<void> | undefined;
+  let automationTimer: NodeJS.Timeout | undefined;
 
   function publish(id: string) {
     for (const wake of listeners.get(id.toLowerCase()) ?? []) wake();
   }
 
   function cleanUp() {
-    cleanup ??= clearExpiredMatches(pool).then((ids) => ids.forEach(publish)).catch(() => {
+    cleanup ??= clearExpiredMatches(pool).then((ids) => {
+      ids.forEach(publish);
+      return clearPresence(pool);
+    }).catch(() => {
       app.log.error('Could not clear expired matches');
     }).finally(() => { cleanup = undefined; });
     return cleanup;
   }
 
+  function runAutomation() {
+    automation ??= waitingDecisions(pool).then(async (candidates) => {
+      for (const candidate of candidates) {
+        try {
+          if (await rooms.progress(candidate)) publish(candidate.room_id);
+        } catch (error) {
+          const code = error instanceof HttpError ? error.code : 'INTERNAL_ERROR';
+          app.log.error({ roomId: candidate.room_id, code }, 'Could not advance automated decision');
+        }
+      }
+    }).catch(() => {
+      app.log.error('Could not list automated decisions');
+    }).finally(() => { automation = undefined; });
+  }
+
   app.addHook('onReady', async () => {
     await cleanUp();
     cleanupTimer = globalThis.setInterval(() => void cleanUp(), 30_000).unref();
+    automationTimer = globalThis.setInterval(runAutomation, 350).unref();
   });
 
   app.addHook('preClose', async () => {
     globalThis.clearInterval(cleanupTimer);
+    globalThis.clearInterval(automationTimer);
     for (const stream of streams) stream.abort();
-    await cleanup;
+    await Promise.all([cleanup, automation]);
   });
 
   app.get('/api/rooms', async () => ({ rooms: await rooms.list() }));
@@ -194,14 +218,21 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
       let last = '';
       let observedGeneration = generation;
       let observedEpoch = epoch;
+      const connectionId = randomUUID();
+      let lastPresence = 0;
       try {
         while (!stream.signal.aborted) {
           // Register each wait before the personalized read so a concurrent commit cannot be missed.
           changed = new AbortController();
           const actor = await auth.requirePlayer(request);
-          const room = await rooms.read(id, actor.id, observedGeneration, observedEpoch);
+          let room = await rooms.read(id, actor.id, observedGeneration, observedEpoch);
           observedGeneration = room.generation;
           observedEpoch = room.pauseEpoch;
+          if (room.supportsBots && room.continuation?.viewerReturned !== false && Date.now() - lastPresence >= 2400) {
+            lastPresence = Date.now();
+            await acquirePresence(pool, id, actor.id, connectionId, room.pauseEpoch);
+            room = await rooms.read(id, actor.id, observedGeneration, observedEpoch);
+          }
           const snapshot = JSON.stringify(room);
           yield snapshot === last ? ': keepalive\n\n' : `event: room\ndata: ${snapshot}\n\n`;
           last = snapshot;
@@ -219,6 +250,7 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
         throw error;
       } finally {
         detach();
+        if (lastPresence) await releasePresence(pool, id, connectionId).catch(() => {});
       }
     }
 

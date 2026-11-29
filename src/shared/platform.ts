@@ -88,6 +88,8 @@ export interface RoomMember {
   name: string;
   seat: number;
   ready: boolean;
+  isBot?: boolean;
+  online?: boolean;
 }
 
 export interface RoomView {
@@ -103,6 +105,7 @@ export interface RoomView {
   revision: number;
   rulesRevision: number;
   gameOptions?: GameOptions;
+  supportsBots?: boolean;
   generation: number;
   pauseEpoch: number;
   members: RoomMember[];
@@ -158,7 +161,12 @@ export interface GameView {
   cardPlay?: { hand: readonly HandCard[] };
 }
 
-export type MatchView = { id: string; status: 'active'; view: GameView } | {
+export interface MatchDecision {
+  actorId: string;
+  deadline: string;
+}
+
+export type MatchView = { id: string; status: 'active'; view: GameView; decision?: MatchDecision } | {
   id: string;
   status: 'finished';
   view: GameView;

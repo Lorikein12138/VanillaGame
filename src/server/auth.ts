@@ -80,7 +80,8 @@ export function createAuth(pool: Pool, config: Config) {
     const digest = sessionDigest(request);
     if (!digest) return null;
     const { rows: [row] } = await pool.query<PrincipalRow>(`SELECT p.* FROM sessions s
-      JOIN principals p ON p.id = s.principal_id WHERE s.token_digest = $1 AND s.expires_at > now()`, [digest]);
+      JOIN principals p ON p.id = s.principal_id
+      WHERE s.token_digest = $1 AND s.expires_at > now() AND p.bot_room_id IS NULL`, [digest]);
     return row ? playerView(row) : null;
   }
 

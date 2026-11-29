@@ -18,8 +18,20 @@ export interface GameContext {
   readonly seats: readonly GameSeat[];
   readonly now: number;
   readonly random: () => number;
+  readonly automatic?: AutomationReason;
 }
 
+export type AutomationReason = 'bot' | 'disconnected' | 'timeout';
+
+export interface GameDecision {
+  actorId: string;
+  seconds: number;
+}
+
+export interface GameAutomation<State> {
+  decision(state: State, seats: readonly GameSeat[]): GameDecision | undefined;
+  choose(view: GameView, actor: GameSeat, context: GameContext, reason: AutomationReason): JsonValue;
+}
 export interface GameSetupContext extends GameContext {
   readonly options: GameOptionValues;
 }
@@ -35,6 +47,7 @@ export interface GameModule {
   readonly summary: GameSummary;
   readonly options?: readonly GameOptionDefinition[];
   readonly crossSession?: CrossSession<JsonValue>;
+  readonly automation?: GameAutomation<JsonValue>;
   setup(context: GameSetupContext): JsonValue;
   move(state: JsonValue, move: JsonValue, actor: GameSeat, context: GameContext): MoveResult<JsonValue>;
   view(state: JsonValue, actor: GameSeat, seats: readonly GameSeat[]): GameView;
@@ -44,6 +57,7 @@ export interface GameModule {
 interface GameRules<State, Move> {
   readonly options?: readonly GameOptionDefinition[];
   readonly crossSession?: CrossSession<State>;
+  readonly automation?: GameAutomation<State>;
   parseState(state: JsonValue): State;
   parseMove(move: JsonValue): Move | undefined;
   setup(context: GameSetupContext): State;
@@ -54,9 +68,14 @@ interface GameRules<State, Move> {
 
 export function defineGame<State extends JsonValue, Move>(summary: GameSummary, rules: GameRules<State, Move>): GameModule {
   const continuation = rules.crossSession;
+  const automation = rules.automation;
   return {
     summary,
     options: rules.options,
+    automation: automation && {
+      decision: (state, seats) => automation.decision(rules.parseState(state), seats),
+      choose: automation.choose,
+    },
     crossSession: continuation && {
       absence: continuation.absence,
       restore: continuation.restore && ((state, seats) =>

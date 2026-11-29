@@ -9,6 +9,7 @@ import { Feedback, Page } from './components.tsx';
 import { CreateRoomPage, InvitePage, RoomAddressPage, RoomPage } from './rooms.tsx';
 import { createRoomUrl, gameUrl, pagePath, pathSegment, roomUrl } from './routes.ts';
 import brandMark from './assets/VanillaClub.png';
+import { gameCover } from './game-art.ts';
 import './styles.css';
 
 function GameDirectory() {
@@ -20,12 +21,15 @@ function GameDirectory() {
     {!games.data && !games.error && <p role="status">正在加载游戏目录…</p>}
     {games.data && available.length === 0 && <p>还没有开放的游戏。</p>}
     {available.length > 0 && <ul className="game-directory">
-      {available.map((game) => <li key={game.id}>
-        <a className="game-card" href={gameUrl(game.id)}>
-          {game.cover ? <img src={game.cover} alt="" /> : <span className="game-card-cover"><NavIcon name="games" /></span>}
-          <strong>{game.name}</strong>
-        </a>
-      </li>)}
+      {available.map((game) => {
+        const cover = gameCover(game);
+        return <li key={game.id}>
+          <a className="game-card" href={gameUrl(game.id)}>
+            {cover ? <img src={cover} alt="" /> : <span className="game-card-cover"><NavIcon name="games" /></span>}
+            <strong>{game.name}</strong>
+          </a>
+        </li>;
+      })}
     </ul>}
   </div>;
 }
@@ -41,6 +45,7 @@ function Lobby({ game, player, canStart, onPlayer }: {
   const joinTask = useTask();
   const matchTask = useTask();
   const rooms = publicRooms.data?.rooms.filter((room) => room.game.id === game.id);
+  const cover = gameCover(game);
   async function joinRoom(path: string, input: object) {
     const room = await api<RoomView>(path, 'POST', input);
     location.assign(roomUrl(room.game.id, room.number, room.status === 'started'));
@@ -49,6 +54,7 @@ function Lobby({ game, player, canStart, onPlayer }: {
     <header className="lobby-heading"><h1 id="lobby-heading">{game.name}大厅</h1>
       {player && <p>欢迎回来，{player.displayName}。</p>}
     </header>
+    {cover && <img className="lobby-cover" src={cover} alt="" />}
     <div className="room-actions lobby-actions">
       {!player && canStart && <>
         <button className="primary" type="button" disabled={task.busy} onClick={() => void task.run(async () => {

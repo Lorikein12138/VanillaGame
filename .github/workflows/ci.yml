@@ -200,7 +200,7 @@ jobs:
           docker compose config --quiet
           docker compose up -d --build --wait --wait-timeout 60
 
-      - name: 检查平台深链与重启后的会话
+      - name: 检查平台深链、单人 AI 开局与重启恢复
         env:
           COOKIE_JAR: ${{ runner.temp }}/vanillagame-smoke
         run: |
@@ -214,7 +214,7 @@ jobs:
           host="$COOKIE_JAR.host"
           touch "$admin" "$host"
           request "$host" /health | jq -e '.status == "ok"' > /dev/null
-          for page in / /sample/lobby /sample/room/ABCD1234EFGH5678 /sample/room/ABCD1234EFGH5678/Z9Y8X7 /sample/game/ABCD1234EFGH5678 /account /console /login; do
+          for page in / /risk-300/lobby /risk-300/room/ABCD1234EFGH5678 /risk-300/room/ABCD1234EFGH5678/Z9Y8X7 /risk-300/game/ABCD1234EFGH5678 /account /console /login; do
             curl --fail-with-body --silent --show-error "$PUBLIC_URL$page" | grep -q 'VanillaGame'
           done
           for missing in /api/lobby /api/room/example /assets/unknown.js; do
@@ -224,14 +224,23 @@ jobs:
           request "$host" /rooms | jq -e '.rooms == []' > /dev/null
           request "$admin" /auth/login -d "$(jq -cn --arg email "$ADMIN_EMAIL" --arg password "$ADMIN_PASSWORD" '{email:$email,password:$password}')" \
             | jq -e '.player.role == "admin"' > /dev/null
-          request "$admin" /admin/games | jq -e '.games == []' > /dev/null
+          request "$admin" /admin/games | jq -e '.games | any(.id == "risk-300" and .enabled == false)' > /dev/null
+          request "$admin" /admin/games/risk-300 -X PATCH -d '{"enabled":true}' \
+            | jq -e '.games | any(.id == "risk-300" and .enabled)' > /dev/null
           before="$(request "$host" /auth/guest -d '{}')"
           jq -e '.player.kind == "guest" and (.player.displayName | test("^游客 #[0-9A-F]{4}$"))' <<< "$before" > /dev/null
+          room="$(request "$host" /rooms -d '{"name":"单人验收桌","gameId":"risk-300","visibility":"private","capacity":2}')"
+          id="$(jq -er '.id' <<< "$room")"
+          number="$(jq -er '.number' <<< "$room")"
+          request "$host" "/rooms/$id/actions" -d '{"action":"add-bot"}' | jq -e '.members | any(.isBot and .ready)' > /dev/null
+          started="$(request "$host" "/rooms/$id/actions" -d '{"action":"start"}')"
+          match="$(jq -er '.match | select(.status == "active") | .id' <<< "$started")"
+          curl --fail-with-body --silent --show-error "$PUBLIC_URL/risk-300/game/$number" | grep -q 'VanillaGame'
           docker compose stop app db
           docker compose up -d --wait --wait-timeout 60
           after="$(request "$host" /session)"
           test "$before" = "$after"
-          request "$admin" /admin/games | jq -e '.games == []' > /dev/null
+          request "$host" "/rooms/$id" | jq -e --arg match "$match" '.match.id == $match' > /dev/null
 
       - name: 清理 CI 服务
         if: always()

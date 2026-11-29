@@ -30,6 +30,8 @@ docker compose up -d --build --wait
 
 游戏模块可在 `defineGame` 的 `rules.options` 声明布尔、枚举和带上下限的整数选项。房间按创建时的游戏版本读取选项定义与默认值，开局时 `setup({ options })` 收到房主已保存的值。模块把续局所需的玩法写入 `state`，恢复对局时继续读取这份状态。调整选项定义、默认值或用途时发布新版本。
 
+卡牌模块可在 `viewerState` 返回 `cardPlay: { hand: [...] }`。只填写当前席位能看到的牌，每张牌提供稳定的 `id` 和牌面 `label`。把可出的牌通过 `actionId` 关联到同一快照的 `actions`。默认牌桌支持拖放、点按和键盘出牌，未关联的动作继续显示为普通按钮。自定义牌桌可导入 `src/web/card-play.tsx` 的 `CardPlay`，传入手牌、当前动作、房间修订和面板的提交函数及忙状态。所有出牌由模块的 `applyMove` 校验并更新对局。
+
 ```sh
 npm run lint
 npm run typecheck

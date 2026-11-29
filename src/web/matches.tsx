@@ -1,25 +1,30 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ComponentType } from 'react';
 import type { GameView, JsonValue, RoomView } from '../shared/platform.ts';
 import { ApiError, api, useTask } from './api.ts';
+import { CardPlay } from './card-play.tsx';
 import { Feedback } from './components.tsx';
 import { outcomeLabels, rememberResult } from './results.ts';
 
 interface GamePanelProps {
   view: GameView;
+  revision: number;
   submit(move: JsonValue): void;
   busy: boolean;
 }
 
 const gamePanels: readonly { gameId: string; version: string; panel: ComponentType<GamePanelProps> }[] = [];
 
-function DefaultGamePanel({ view, submit, busy }: GamePanelProps) {
+function DefaultGamePanel({ view, revision, submit, busy }: GamePanelProps) {
+  const cardActions = new Set(view.cardPlay?.hand.map(({ actionId }) => actionId));
+  const actions = view.actions.filter(({ id }) => !cardActions.has(id));
   return <>
     <p role="status">{view.summary}</p>
-    <div className="room-actions">
-      {view.actions.map(({ id, label, move }) => <button key={id} className="primary" type="button" disabled={busy}
+    {view.cardPlay && <CardPlay hand={view.cardPlay.hand} actions={view.actions} revision={revision} busy={busy} submit={submit} />}
+    {actions.length > 0 && <div className="room-actions">
+      {actions.map(({ id, label, move }) => <button key={id} className="primary" type="button" disabled={busy}
         onClick={() => submit(move)}>{label}</button>)}
-    </div>
+    </div>}
   </>;
 }
 
@@ -49,31 +54,46 @@ export function useMatchCommand<Command extends VersionedCommand, Response>(
 ) {
   const task = useTask();
   const [pending, setPending] = useState<Command>();
+  const commandState = useRef<{ sending: boolean; pending?: Command }>({ sending: false });
 
-  function send(command: Command) {
-    void task.run(async () => {
-      setPending(command);
-      try {
-        const next = await api<Response>(`/rooms/${room.id}/actions`, 'POST', command);
-        onResult(next);
-        setPending(undefined);
-      } catch (error) {
-        if (error instanceof ApiError && error.status < 500) {
+  async function send(command: Command) {
+    if (commandState.current.sending || task.busy) return;
+    commandState.current.sending = true;
+    try {
+      await task.run(async () => {
+        commandState.current.pending = command;
+        setPending(command);
+        try {
+          const next = await api<Response>(`/rooms/${room.id}/actions`, 'POST', command);
+          onResult(next);
+          commandState.current.pending = undefined;
           setPending(undefined);
-          if (error.code === 'STALE_REVISION') {
-            await api<RoomView>(`/rooms/${room.id}`).then(update).catch(() => {});
+        } catch (error) {
+          if (error instanceof ApiError && error.status < 500) {
+            commandState.current.pending = undefined;
+            setPending(undefined);
+            if (error.code === 'STALE_REVISION') {
+              await api<RoomView>(`/rooms/${room.id}`).then(update).catch(() => {});
+            }
+            throw error;
           }
-          throw error;
+          throw new Error('未能确认操作结果，可以重试同一条操作。', { cause: error });
         }
-        throw new Error('未能确认操作结果，可以重试同一条操作。', { cause: error });
-      }
-    });
+      });
+    } finally {
+      commandState.current.sending = false;
+    }
   }
 
   return { error: task.error, busy: task.busy, pending,
-    retry: () => { if (pending) send(pending); },
+    retry: () => {
+      const command = commandState.current.pending;
+      if (command) void send(command);
+    },
     submit: (data: Omit<Command, keyof VersionedCommand>) => {
-      if (!task.busy && !pending) send({ ...data, commandId: commandId(), expectedRevision: room.revision } as Command);
+      if (!commandState.current.pending) {
+        void send({ ...data, commandId: commandId(), expectedRevision: room.revision } as Command);
+      }
     },
   };
 }
@@ -99,7 +119,7 @@ export function MatchPanel({ room, match, update }: {
   return <section className="panel listing match-panel" aria-labelledby="match-heading">
     <h2 id="match-heading">对局</h2>
     <Feedback error={task.error} />
-    <GamePanel view={match.view} submit={submit} busy={task.busy || !!task.pending || match.status === 'finished'} />
+    <GamePanel view={match.view} revision={room.revision} submit={submit} busy={task.busy || !!task.pending || match.status === 'finished'} />
     {task.pending && !task.busy && <button className="soft-button" type="button" onClick={task.retry}>重试操作</button>}
     {result && <p role="status">本局{outcomeLabels[result.outcome]}</p>}
   </section>;

@@ -136,10 +136,17 @@ export interface MatchAction {
   move: JsonValue;
 }
 
+export interface HandCard {
+  id: string;
+  label: string;
+  actionId?: string;
+}
+
 export interface GameView {
   summary: string;
   actions: MatchAction[];
   details?: JsonValue;
+  cardPlay?: { hand: readonly HandCard[] };
 }
 
 export type MatchView = { id: string; status: 'active'; view: GameView } | {

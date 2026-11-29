@@ -52,8 +52,15 @@ function gameContext(seats: readonly GameSeat[]) {
 export function matchView(match: MatchState, game: GameModule, actorId: string, seats: readonly GameSeat[]): MatchView {
   const actor = seats.find((seat) => seat.id === actorId);
   if (!actor) throw new Error('Match viewer has no locked seat');
-  const { summary, actions, details } = game.view(match.state, actor, seats);
-  const view = { summary, actions: match.finish ? [] : actions.map(({ id, label, move }) => ({ id, label, move })), details };
+  const { summary, actions, details, cardPlay } = game.view(match.state, actor, seats);
+  const view = {
+    summary,
+    actions: match.finish ? [] : actions.map(({ id, label, move }) => ({ id, label, move })),
+    details,
+    cardPlay: cardPlay && { hand: cardPlay.hand.map(({ id, label, actionId }) => ({
+      id, label, actionId: match.finish ? undefined : actionId,
+    })) },
+  };
   if (!match.finish) return { id: match.id, status: 'active', view };
   const { at, gameName, seat } = match.finish;
   if (!seat || !gameName) throw new Error('Finished match is missing a seat result');

@@ -12,7 +12,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/security.test.ts",
-    "test:integration": "node --test tests/platform.integration.ts tests/rooms.integration.ts tests/matches.integration.ts tests/match-resume.integration.ts",
+    "test:integration": "node --test tests/platform.integration.ts tests/rooms.integration.ts tests/matches.integration.ts tests/match-resume.integration.ts tests/game-options.integration.ts",
     "test:browser": "playwright test",
     "build": "vite build && tsc -p tsconfig.server.json"
   },

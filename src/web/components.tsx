@@ -27,11 +27,12 @@ export function Page({ title, intro, children }: { title: string; intro?: string
 
 interface Option<T> { value: T; label: string }
 
-export function Dropdown<T extends string>({ label, value, options, onChange }: {
+export function Dropdown<T extends string>({ label, value, options, onChange, describedBy }: {
   label: string;
   value: T;
   options: readonly Option<T>[];
   onChange: (value: T) => void;
+  describedBy?: string;
 }) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -92,7 +93,7 @@ export function Dropdown<T extends string>({ label, value, options, onChange }: 
     onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
     <span id={`${id}-label`}>{label}</span>
     <button className="dropdown-trigger" type="button" ref={trigger} aria-labelledby={`${id}-label ${id}-value`}
-      aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? `${id}-list` : undefined}
+      aria-describedby={describedBy} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? `${id}-list` : undefined}
       onClick={() => open ? close() : show(selected)}
       onKeyDown={(event) => {
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;

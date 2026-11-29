@@ -26,6 +26,7 @@
   font-family: var(--body);
   line-height: 1.55;
   accent-color: var(--action);
+  -webkit-tap-highlight-color: color-mix(in srgb, var(--action) 24%, transparent);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -147,10 +148,20 @@ h2 { font-size: clamp(1.3rem, 3vw, 1.62rem); font-weight: 700; letter-spacing: -
 dialog { max-width: min(calc(100% - 32px), 520px); padding: 24px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); color: var(--ink); }
 dialog::backdrop { background: #26252162; }
 .room-layout { display: grid; align-items: start; gap: 18px; }
+.room-side { display: grid; min-width: 0; gap: 18px; }
 .room-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .room-controls { display: grid; gap: 10px; margin-top: 16px; }
 .room-controls .room-controls { margin-top: 0; }
 .room-settings > h2, .admin-games > h2 { margin-bottom: 14px; }
+.room-game-settings > .description { margin: 6px 0 14px; }
+.game-option-field { min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.game-option-field .check-field { font-weight: 600; }
+.saved-game-options { margin-top: 8px; padding-block: 12px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.saved-game-options h3 { margin: 0; font-family: var(--title); font-size: 1.12rem; }
+.saved-game-options dl { display: grid; gap: 6px; margin: 8px 0 0; }
+.saved-game-options dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; overflow-wrap: anywhere; }
+.saved-game-options dt { color: var(--secondary); }
+.saved-game-options dd { margin: 0; font-weight: 600; }
 .room-status { margin: 7px 0 10px; color: var(--secondary); }
 .match-panel { min-width: 0; display: grid; gap: 10px; overflow-wrap: anywhere; }
 .seat-list { list-style: none; padding: 0; margin: 0; }

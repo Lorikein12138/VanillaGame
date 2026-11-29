@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
-import type { GameSummary } from '../shared/platform.ts';
+import type { GameOptions, GameSummary } from '../shared/platform.ts';
 import type { Auth } from './auth.ts';
 import type { GameModule } from './game-module.ts';
+import { registerGameOptions } from './game-options.ts';
 import { HttpError, parse } from './schemas.ts';
 
 export const registeredGames: readonly GameModule[] = [];
@@ -28,6 +29,7 @@ export function gameDisabled() {
 export async function createGameCatalog(pool: Pool, modules: readonly GameModule[]) {
   const versions = new Map<string, Map<string, GameModule>>();
   const defaults = new Map<string, GameModule>();
+  const options = new Map<GameModule, GameOptions>();
   const summaries = modules.map(gameSummary);
   for (const module of modules) {
     const game = module.summary;
@@ -43,6 +45,7 @@ export async function createGameCatalog(pool: Pool, modules: readonly GameModule
     }
     existing.set(game.version, module);
     versions.set(game.id, existing);
+    options.set(module, registerGameOptions(module));
   }
   if (versions.size !== defaults.size) throw new Error('Each game needs a default version');
   const ids = [...versions.keys()];
@@ -86,7 +89,8 @@ export async function createGameCatalog(pool: Pool, modules: readonly GameModule
     return list();
   }
 
-  return { get, getDefault: (id: string) => defaults.get(id), list, publicGames, requireEnabled, setEnabled };
+  return { get, getDefault: (id: string) => defaults.get(id), optionsFor: (game: GameModule) => options.get(game)!,
+    list, publicGames, requireEnabled, setEnabled };
 }
 
 export type GameCatalog = Awaited<ReturnType<typeof createGameCatalog>>;

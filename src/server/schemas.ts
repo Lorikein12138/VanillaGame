@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { limits } from '../shared/platform.ts';
 
+export const jsonBodyLimit = 8_192;
+export const maxRulesRevision = 2_147_483_647;
+
 export class HttpError extends Error {
   readonly status: number;
   readonly code: string;

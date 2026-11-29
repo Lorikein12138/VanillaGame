@@ -28,6 +28,8 @@ docker compose up -d --build --wait
 
 使用 Node.js 24 LTS。先运行 `docker compose up -d --wait db`。复制 `.env.example` 到 `.env`，将 `PUBLIC_URL` 设为 `http://127.0.0.1:5173`，并按数据库端口更新 `DATABASE_URL`。运行 `npm ci` 和 `npm run dev` 后访问 [开发大厅](http://127.0.0.1:5173)。
 
+游戏模块可在 `defineGame` 的 `rules.options` 声明布尔、枚举和带上下限的整数选项。房间按创建时的游戏版本读取选项定义与默认值，开局时 `setup({ options })` 收到房主已保存的值。模块把续局所需的玩法写入 `state`，恢复对局时继续读取这份状态。调整选项定义、默认值或用途时发布新版本。
+
 ```sh
 npm run lint
 npm run typecheck
@@ -35,7 +37,7 @@ npm test
 npm run build
 ```
 
-- `npm run test:integration` 需要显式设置 `TEST_DATABASE_URL` 指向独立测试数据库。用例为每次运行创建并清理随机测试 schema，覆盖会话、邮箱流程、房间权限、并发占座、房间同步、游戏停用、暂停续局和过期清理。
+- `npm run test:integration` 需要显式设置 `TEST_DATABASE_URL` 指向独立测试数据库。用例为每次运行创建并清理随机测试 schema，覆盖会话、邮箱流程、房间权限、并发占座、房间同步、玩法校验和规则版本冲突、旧房间迁移、游戏停用、暂停续局和过期清理。
 - 浏览器测试使用单独保留的 Compose 项目。启动时设置供测试登录的 `ADMIN_EMAIL` 和 `ADMIN_PASSWORD`。运行 `npm run build` 和 `npx playwright install chromium`，设置 `BROWSER_BASE_URL`、`BROWSER_ADMIN_EMAIL`、`BROWSER_ADMIN_PASSWORD` 和 `TEST_DATABASE_URL`，再运行 `npm run test:browser`。房间用例另启动一个只注册测试模块的临时实例，在随机测试 schema 中运行。Windows 可用 `PLAYWRIGHT_CHANNEL=msedge` 选用已安装的 Edge。
 - 调用写 API 时需提供与 `PUBLIC_URL` 一致的 `Origin` 和 `Content-Type: application/json`。
 

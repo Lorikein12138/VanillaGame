@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { resultOutcomes } from '../shared/platform.ts';
-import type { JsonValue, MatchPhase, MatchView, Result, ResumeAction } from '../shared/platform.ts';
+import type { GameOptionValues, JsonValue, MatchPhase, MatchView, Result, ResumeAction } from '../shared/platform.ts';
 import type { GameModule, GameOutcome, GameSeat } from './game-module.ts';
 import { HttpError } from './schemas.ts';
 
@@ -67,10 +67,10 @@ export function matchView(match: MatchState, game: GameModule, actorId: string, 
 }
 
 export async function startMatch(
-  client: PoolClient, roomId: string, hostId: string, game: GameModule, seats: readonly GameSeat[],
+  client: PoolClient, roomId: string, hostId: string, game: GameModule, seats: readonly GameSeat[], options: GameOptionValues,
 ): Promise<MatchState> {
   const id = randomUUID();
-  const state = game.setup(gameContext(seats));
+  const state = game.setup({ ...gameContext(seats), options: Object.freeze(options) });
   await client.query('INSERT INTO matches (id, room_id, host_id, state) VALUES ($1, $2, $3, $4::jsonb)',
     [id, roomId, hostId, JSON.stringify(state)]);
   return { id, hostId, phase: 'active', pauseEpoch: 0, inviteRevision: null, deadline: null, expired: false, state, finish: null };

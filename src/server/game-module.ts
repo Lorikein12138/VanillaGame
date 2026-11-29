@@ -1,4 +1,4 @@
-import type { GameSummary, GameView, JsonValue, Result } from '../shared/platform.ts';
+import type { GameOptionDefinition, GameOptionValues, GameSummary, GameView, JsonValue, Result } from '../shared/platform.ts';
 
 export interface GameSeat {
   readonly id: string;
@@ -20,6 +20,10 @@ export interface GameContext {
   readonly random: () => number;
 }
 
+export interface GameSetupContext extends GameContext {
+  readonly options: GameOptionValues;
+}
+
 export interface GameOutcome {
   playerId: string;
   outcome: Result['outcome'];
@@ -29,18 +33,20 @@ type MoveResult<State> = { ok: true; state: State } | { ok: false };
 
 export interface GameModule {
   readonly summary: GameSummary;
+  readonly options?: readonly GameOptionDefinition[];
   readonly crossSession?: CrossSession<JsonValue>;
-  setup(context: GameContext): JsonValue;
+  setup(context: GameSetupContext): JsonValue;
   move(state: JsonValue, move: JsonValue, actor: GameSeat, context: GameContext): MoveResult<JsonValue>;
   view(state: JsonValue, actor: GameSeat, seats: readonly GameSeat[]): GameView;
   result(state: JsonValue, seats: readonly GameSeat[]): readonly GameOutcome[] | null;
 }
 
 interface GameRules<State, Move> {
+  readonly options?: readonly GameOptionDefinition[];
   readonly crossSession?: CrossSession<State>;
   parseState(state: JsonValue): State;
   parseMove(move: JsonValue): Move | undefined;
-  setup(context: GameContext): State;
+  setup(context: GameSetupContext): State;
   applyMove(state: State, move: Move, actor: GameSeat, context: GameContext): MoveResult<State>;
   viewerState(state: State, actor: GameSeat, seats: readonly GameSeat[]): GameView;
   getResult(state: State, seats: readonly GameSeat[]): readonly GameOutcome[] | null;
@@ -50,6 +56,7 @@ export function defineGame<State extends JsonValue, Move>(summary: GameSummary, 
   const continuation = rules.crossSession;
   return {
     summary,
+    options: rules.options,
     crossSession: continuation && {
       absence: continuation.absence,
       restore: continuation.restore && ((state, seats) =>

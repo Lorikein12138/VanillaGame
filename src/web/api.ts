@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 export class ApiError extends Error {
   readonly code: string;
@@ -50,12 +50,15 @@ export function useTask() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const clear = useCallback(() => {
+    setError('');
+    setNotice('');
+  }, []);
 
   async function run(work: () => Promise<string | void>) {
     if (busy) return;
     setBusy(true);
-    setError('');
-    setNotice('');
+    clear();
     try {
       setNotice(await work() || '');
     } catch (failure) {
@@ -65,7 +68,7 @@ export function useTask() {
     }
   }
 
-  return { busy, error, notice, run };
+  return { busy, error, notice, run, clear };
 }
 
 export function field(data: FormData, name: string) {

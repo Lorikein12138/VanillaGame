@@ -23,10 +23,9 @@ const command = (room: RoomView, move: object) =>
 
 test('the registered game supports enablement, private projection, persisted continuation and both result paths', { timeout: 25_000 }, async (t) => {
   const fixture = await startRoomFixture(false, 'registered');
-  const streams = new AbortController();
-  t.after(async () => {
-    streams.abort();
-    await fixture.close();
+  t.after(() => {
+    fixture.app?.server.closeAllConnections();
+    return fixture.close();
   });
   const [admin, owner, friend] = Array.from({ length: 3 }, () => client(fixture.origin));
   const directory = () => body<{ games: GameSummary[] }>(owner.request('/games'));
@@ -71,51 +70,57 @@ test('the registered game supports enablement, private projection, persisted con
   };
   const actors = [owner, friend];
   const states = await readState();
+  const streams = new AbortController();
   const watch = actors.map((actor) => actor.events(room.id, room.generation, streams.signal));
-  for (const [index, stream] of watch.entries()) {
-    const event = (await stream.next()).value;
-    assert.equal(event?.event, 'room');
-    assert.deepEqual(event?.data, views[index]);
-    assert.equal(new Set(deckIds(states)).size, 60);
-    const view = views[index].match!.view;
-    assert.deepEqual(view.cardPlay?.hand.map(({ id }) => id), states.hands[index]);
-    assert.equal(states.hands[index].length, 5);
-    assert.equal(view.actions.length > 0, states.turn === index);
-    const personalized = JSON.stringify(event?.data);
-    for (const id of [...states.hands[1 - index], ...states.draw]) {
-      assert.ok(!personalized.includes(id), id);
-    }
+  async function expectRoomEvents(expected: RoomView[]) {
+    const events = await Promise.all(watch.map((stream) => stream.next()));
+    assert.deepEqual(events.map(({ value }) => value), expected.map((data) => ({ event: 'room', data })));
   }
 
-  // Give the second seat a link with a legal follow-up, then pause before that follow-up.
-  const position = paperPosition({ hands: [['clay-2-1'], ['clay-link', 'wheat-reroute']], turn: 1 });
-  await fixture.pool.query('UPDATE matches SET state = $2::jsonb WHERE room_id = $1', [room.id, JSON.stringify(position)]);
-  views = await Promise.all(actors.map((actor) => snapshot(actor.room(room))));
-  const first = position.turn;
-  const action = views[first].match!.view.actions[0].move as object;
-  const request = command(views[first], action);
-  await expectError(actors[1 - first].action(room, request), 409, 'INVALID_MOVE');
-  await expectError(actors[first].action(room, command(views[first], { type: 'play', cardId: position.hands[first][0], lane: 'missing' })),
-    409, 'INVALID_MOVE');
-  assert.deepEqual(await readState(), position);
-  const played = await snapshot(actors[first].action(room, request));
-  assert.equal(played.revision, views[first].revision + 1);
-  assert.deepEqual(await snapshot(actors[first].action(room, request)), played);
-  await expectError(actors[first].action(room, { ...request, commandId: randomUUID() }), 409, 'STALE_REVISION');
-  for (const [index, stream] of watch.entries()) {
-    const event = (await stream.next()).value;
-    assert.equal(event?.event, 'room');
-    views[index] = await snapshot(actors[index].room(room));
-    assert.deepEqual(event?.data, views[index]);
-    await stream.return(undefined);
+  try {
+    await expectRoomEvents(views);
+    assert.equal(new Set(deckIds(states)).size, 60);
+    for (const [index, { match }] of views.entries()) {
+      const view = match!.view;
+      assert.deepEqual(view.cardPlay?.hand.map(({ id }) => id), states.hands[index]);
+      assert.equal(states.hands[index].length, 5);
+      assert.equal(view.actions.length > 0, states.turn === index);
+      const personalized = JSON.stringify(views[index]);
+      for (const id of [...states.hands[1 - index], ...states.draw]) {
+        assert.ok(!personalized.includes(id), id);
+      }
+    }
+
+    // Let both streams observe the injected position before making the next real move.
+    const position = paperPosition({ hands: [['clay-2-1'], ['clay-link', 'wheat-reroute']], turn: 1 });
+    await fixture.pool.query('UPDATE matches SET state = $2::jsonb WHERE room_id = $1', [room.id, JSON.stringify(position)]);
+    views = await Promise.all(actors.map((actor) => snapshot(actor.room(room))));
+    await expectRoomEvents(views);
+    const first = position.turn;
+    const action = views[first].match!.view.actions[0].move as object;
+    const request = command(views[first], action);
+    await expectError(actors[1 - first].action(room, request), 409, 'INVALID_MOVE');
+    await expectError(actors[first].action(room, command(views[first], { type: 'play', cardId: position.hands[first][0], lane: 'missing' })),
+      409, 'INVALID_MOVE');
+    assert.deepEqual(await readState(), position);
+    const played = await snapshot(actors[first].action(room, request));
+    assert.equal(played.revision, views[first].revision + 1);
+    assert.deepEqual(await snapshot(actors[first].action(room, request)), played);
+    await expectError(actors[first].action(room, { ...request, commandId: randomUUID() }), 409, 'STALE_REVISION');
+    views = await Promise.all(actors.map((actor) => snapshot(actor.room(room))));
+    await expectRoomEvents(views);
+  } finally {
+    streams.abort();
+    await Promise.allSettled(watch.map((stream) => stream.return(undefined)));
   }
-  streams.abort();
 
   const stored = await readState();
   assert.equal(stored.turn, 1);
   assert.equal(stored.bonusLane, 'right');
   const paused = await snapshot(owner.action(room, continuation(views[0], 'pause')));
   assert.equal(paused.match, undefined);
+  // Simulate a new process without waiting for Node 24's pooled HTTP connections.
+  fixture.app.server.closeAllConnections();
   await fixture.restart();
   assert.deepEqual(await readState(), stored);
   const reopened = await body<{ room: RoomView; code: string }>(owner.action(room, continuation(paused, 'reopen')));

@@ -1,30 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentType } from 'react';
+import { paperPaths } from '../shared/paper-paths.ts';
 import type { GameView, JsonValue, RoomView } from '../shared/platform.ts';
 import { ApiError, api, useTask } from './api.ts';
-import { CardPlay } from './card-play.tsx';
+import { CardActions, CardPlay } from './card-play.tsx';
 import { Feedback } from './components.tsx';
+import { PaperPathsPanel } from './paper-paths.tsx';
 import { outcomeLabels, rememberResult } from './results.ts';
 
-interface GamePanelProps {
+export interface GamePanelProps {
   view: GameView;
   revision: number;
   submit(move: JsonValue): void;
   busy: boolean;
+  members: RoomView['members'];
 }
 
-const gamePanels: readonly { gameId: string; version: string; panel: ComponentType<GamePanelProps> }[] = [];
+const gamePanels: readonly { gameId: string; version: string; panel: ComponentType<GamePanelProps> }[] = [
+  { gameId: paperPaths.id, version: paperPaths.version, panel: PaperPathsPanel },
+];
 
 function DefaultGamePanel({ view, revision, submit, busy }: GamePanelProps) {
-  const cardActions = new Set(view.cardPlay?.hand.map(({ actionId }) => actionId));
-  const actions = view.actions.filter(({ id }) => !cardActions.has(id));
   return <>
     <p role="status">{view.summary}</p>
     {view.cardPlay && <CardPlay hand={view.cardPlay.hand} actions={view.actions} revision={revision} busy={busy} submit={submit} />}
-    {actions.length > 0 && <div className="room-actions">
-      {actions.map(({ id, label, move }) => <button key={id} className="primary" type="button" disabled={busy}
-        onClick={() => submit(move)}>{label}</button>)}
-    </div>}
+    <CardActions hand={view.cardPlay?.hand ?? []} actions={view.actions} busy={busy} submit={submit} />
   </>;
 }
 
@@ -119,7 +119,8 @@ export function MatchPanel({ room, match, update }: {
   return <section className="panel listing match-panel" aria-labelledby="match-heading">
     <h2 id="match-heading">对局</h2>
     <Feedback error={task.error} />
-    <GamePanel view={match.view} revision={room.revision} submit={submit} busy={task.busy || !!task.pending || match.status === 'finished'} />
+    <GamePanel view={match.view} revision={room.revision} members={room.members}
+      submit={submit} busy={task.busy || !!task.pending || match.status === 'finished'} />
     {task.pending && !task.busy && <button className="soft-button" type="button" onClick={task.retry}>重试操作</button>}
     {result && <p role="status">本局{outcomeLabels[result.outcome]}</p>}
   </section>;

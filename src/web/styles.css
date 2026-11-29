@@ -166,13 +166,52 @@ dialog::backdrop { background: #26252162; }
 .room-status { margin: 7px 0 10px; color: var(--secondary); }
 .match-panel { min-width: 0; display: grid; gap: 10px; overflow-wrap: anywhere; }
 .card-play { display: grid; min-width: 0; gap: 6px; }
+.card-targets { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 8px; }
 .card-drop { display: grid; min-height: 58px; place-items: center; padding: 8px; border: 1px dashed var(--strong-line); border-radius: var(--control-radius); color: var(--secondary); text-align: center; }
+.card-drop[data-available='true'] { outline: 2px solid var(--action); outline-offset: -3px; }
 .card-drop[data-over='true'] { border-style: solid; border-color: var(--action); background: var(--tint); color: var(--focus); }
 .card-hand { display: flex; gap: 8px; overflow-x: auto; padding: 6px; }
 .card-face { display: grid; flex: 0 0 106px; min-height: 60px; place-items: center; padding: 8px; border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--white); color: var(--secondary); font-size: .9rem; font-weight: 600; text-align: center; overflow-wrap: anywhere; }
 .card-control:enabled { border: 2px solid var(--action); color: var(--ink); cursor: grab; touch-action: pan-x pinch-zoom; user-select: none; }
 .card-control:enabled:hover, .card-control:focus-visible { background: var(--tint); }
 .card-preview { position: fixed; z-index: 4; width: 106px; border-color: var(--action); color: var(--ink); box-shadow: 0 6px 18px #4c302230; pointer-events: none; transform: translate(-50%, -50%); }
+.card-choices { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; padding-inline: 6px; }
+.paper-table { display: grid; min-width: 0; gap: 10px; }
+.paper-round { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.paper-round > p { font-weight: 650; }
+.paper-stock, .paper-seats li { display: flex; align-items: center; gap: 7px; }
+.paper-stock img, .paper-seats img { flex: 0 0 auto; border-radius: 3px; object-fit: cover; }
+.paper-stock p { color: var(--secondary); font-size: .83rem; }
+.paper-seats { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 0; padding: 0; list-style: none; }
+.paper-seats li { min-width: 0; padding: 3px 5px; color: var(--secondary); font-size: .83rem; }
+.paper-seats strong { flex-shrink: 0; color: var(--ink); }
+.paper-table .card-drop { position: relative; align-content: start; background: var(--canvas); }
+.paper-table .card-drop[data-over='true'] { background: var(--tint); }
+.paper-table .card-drop[data-blocked='true'] { border-style: solid; background: var(--error-paper); }
+.paper-lane { display: grid; justify-items: center; gap: 4px; color: var(--ink); }
+.paper-lock { color: var(--error); font-size: .8rem; font-weight: 650; }
+.card-drop-hint { position: absolute; right: 3px; bottom: 3px; padding: 2px 4px; border-radius: 4px; background: var(--action); color: var(--action-bright); font-size: .8rem; }
+.paper-table .card-face, .card-preview:has(.paper-face) { flex-basis: 72px; width: 72px; min-height: auto; padding: 0; }
+.paper-face {
+  display: grid;
+  place-items: center;
+  width: 68px;
+  min-height: 88px;
+  border: 1px solid var(--card-ink);
+  border-radius: 6px;
+  background: var(--card-paper);
+  color: var(--card-ink);
+}
+.paper-face[data-color='clay'] { --card-paper: #f4d2c6; --card-ink: #7b3127; }
+.paper-face[data-color='moss'] { --card-paper: #d9e4c8; --card-ink: #345739; }
+.paper-face[data-color='indigo'] { --card-paper: #dbe0f0; --card-ink: #3c4b79; }
+.paper-face[data-color='wheat'] { --card-paper: #eedca5; --card-ink: #68490b; }
+.paper-face strong { font: 700 2.5rem / 1 var(--title); }
+.paper-table .card-control[aria-pressed='true'] { outline: 2px solid var(--focus); outline-offset: 2px; }
+.paper-rules { border-top: 1px solid var(--line); }
+.paper-rules summary { display: list-item; width: fit-content; min-height: 44px; padding-block: 9px; cursor: pointer; color: var(--action); font-weight: 600; }
+.paper-rules ul { margin: 0; padding: 4px 0 0 1.2rem; color: var(--secondary); font-size: .9rem; }
+.paper-rules li + li { margin-top: 5px; }
 .seat-list { list-style: none; padding: 0; margin: 0; }
 .seat-list > li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
 .seat-description { display: flex; min-width: 0; align-items: center; gap: 10px; }

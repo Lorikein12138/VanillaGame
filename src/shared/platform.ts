@@ -140,6 +140,7 @@ export interface HandCard {
   id: string;
   label: string;
   actionId?: string;
+  targetActions?: readonly { targetId: string; actionId: string }[];
 }
 
 export interface GameView {

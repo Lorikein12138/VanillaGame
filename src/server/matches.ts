@@ -57,8 +57,9 @@ export function matchView(match: MatchState, game: GameModule, actorId: string, 
     summary,
     actions: match.finish ? [] : actions.map(({ id, label, move }) => ({ id, label, move })),
     details,
-    cardPlay: cardPlay && { hand: cardPlay.hand.map(({ id, label, actionId }) => ({
+    cardPlay: cardPlay && { hand: cardPlay.hand.map(({ id, label, actionId, targetActions }) => ({
       id, label, actionId: match.finish ? undefined : actionId,
+      targetActions: match.finish ? undefined : targetActions?.map(({ targetId, actionId }) => ({ targetId, actionId })),
     })) },
   };
   if (!match.finish) return { id: match.id, status: 'active', view };

@@ -39,26 +39,23 @@ function commandId() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export function MatchPanel({ room, match, update }: {
-  room: RoomView;
-  match: NonNullable<RoomView['match']>;
-  update(snapshot: RoomView): void;
-}) {
+interface VersionedCommand {
+  commandId: string;
+  expectedRevision: number;
+}
+
+export function useMatchCommand<Command extends VersionedCommand, Response>(
+  room: RoomView, update: (snapshot: RoomView) => void, onResult: (result: Response) => void,
+) {
   const task = useTask();
-  const [pending, setPending] = useState<PendingMove>();
-  const result = match.status === 'finished' ? match.result : undefined;
-  const recordLocally = match.status === 'finished' && match.recordLocally;
+  const [pending, setPending] = useState<Command>();
 
-  useEffect(() => {
-    if (result && recordLocally) rememberResult(room.viewerId, result);
-  }, [room.viewerId, result, recordLocally]);
-
-  function send(command: PendingMove) {
+  function send(command: Command) {
     void task.run(async () => {
       setPending(command);
       try {
-        const next = await api<RoomView>(`/rooms/${room.id}/actions`, 'POST', command);
-        update(next);
+        const next = await api<Response>(`/rooms/${room.id}/actions`, 'POST', command);
+        onResult(next);
         setPending(undefined);
       } catch (error) {
         if (error instanceof ApiError && error.status < 500) {
@@ -73,17 +70,37 @@ export function MatchPanel({ room, match, update }: {
     });
   }
 
+  return { error: task.error, busy: task.busy, pending,
+    retry: () => { if (pending) send(pending); },
+    submit: (data: Omit<Command, keyof VersionedCommand>) => {
+      if (!task.busy && !pending) send({ ...data, commandId: commandId(), expectedRevision: room.revision } as Command);
+    },
+  };
+}
+
+export function MatchPanel({ room, match, update }: {
+  room: RoomView;
+  match: NonNullable<RoomView['match']>;
+  update(snapshot: RoomView): void;
+}) {
+  const task = useMatchCommand<PendingMove, RoomView>(room, update, update);
+  const result = match.status === 'finished' ? match.result : undefined;
+  const recordLocally = match.status === 'finished' && match.recordLocally;
+
+  useEffect(() => {
+    if (result && recordLocally) rememberResult(room.viewerId, result);
+  }, [room.viewerId, result, recordLocally]);
+
   function submit(move: JsonValue) {
-    if (task.busy || pending || match.status !== 'active') return;
-    send({ action: 'move', commandId: commandId(), expectedRevision: room.revision, move });
+    if (match.status === 'active') task.submit({ action: 'move', move });
   }
 
   const GamePanel = gamePanels.find(({ gameId, version }) => gameId === room.game.id && version === room.game.version)?.panel ?? DefaultGamePanel;
   return <section className="panel listing match-panel" aria-labelledby="match-heading">
     <h2 id="match-heading">对局</h2>
     <Feedback error={task.error} />
-    <GamePanel view={match.view} submit={submit} busy={task.busy || !!pending || match.status === 'finished'} />
-    {pending && !task.busy && <button className="soft-button" type="button" onClick={() => send(pending)}>重试操作</button>}
+    <GamePanel view={match.view} submit={submit} busy={task.busy || !!task.pending || match.status === 'finished'} />
+    {task.pending && !task.busy && <button className="soft-button" type="button" onClick={task.retry}>重试操作</button>}
     {result && <p role="status">本局{outcomeLabels[result.outcome]}</p>}
   </section>;
 }

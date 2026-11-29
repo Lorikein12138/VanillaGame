@@ -4,6 +4,7 @@ export const limits = {
   passwordMax: 128,
   guestSessionHours: 720,
   accountSessionDays: 90,
+  pausedMatchHours: 720,
 };
 
 export interface Player {
@@ -60,8 +61,35 @@ export interface RoomView {
   status: 'waiting' | 'started';
   revision: number;
   generation: number;
+  pauseEpoch: number;
   members: RoomMember[];
   match?: MatchView;
+  continuation?: MatchContinuation;
+}
+
+export type ResumeAction = 'pause' | 'reopen' | 'resume' | 'rotate-resume-invite';
+export type MatchPhase = 'active' | 'paused' | 'reopening';
+
+export interface MatchContinuation {
+  phase: MatchPhase | 'finished';
+  deadline: string | null;
+  viewerReturned: boolean;
+  returned: string[];
+  absence?: 'wait-for-return';
+  canPause: boolean;
+  canRotateInvite: boolean;
+  inviteRevision?: number;
+}
+
+export interface PausedMatch {
+  roomId: string;
+  roomName: string;
+  gameId: string;
+  gameName: string;
+  gameVersion: string;
+  phase: 'paused' | 'reopening';
+  deadline: string;
+  available: boolean;
 }
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -100,6 +128,7 @@ export interface PlatformSettings {
   guestCanJoin: boolean;
   guestSessionHours: number;
   accountSessionDays: number;
+  pausedMatchHours: number;
   smtp: SmtpSettings & { passwordConfigured: boolean };
 }
 

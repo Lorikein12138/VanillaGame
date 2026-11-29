@@ -5,6 +5,15 @@ export interface GameSeat {
   readonly seat: number;
 }
 
+interface ReturningSeat extends GameSeat {
+  readonly returned: boolean;
+}
+
+interface CrossSession<State> {
+  readonly absence: 'wait-for-return';
+  restore?(state: State, seats: readonly ReturningSeat[]): State;
+}
+
 export interface GameContext {
   readonly seats: readonly GameSeat[];
   readonly now: number;
@@ -20,6 +29,7 @@ type MoveResult<State> = { ok: true; state: State } | { ok: false };
 
 export interface GameModule {
   readonly summary: GameSummary;
+  readonly crossSession?: CrossSession<JsonValue>;
   setup(context: GameContext): JsonValue;
   move(state: JsonValue, move: JsonValue, actor: GameSeat, context: GameContext): MoveResult<JsonValue>;
   view(state: JsonValue, actor: GameSeat, seats: readonly GameSeat[]): GameView;
@@ -27,6 +37,7 @@ export interface GameModule {
 }
 
 interface GameRules<State, Move> {
+  readonly crossSession?: CrossSession<State>;
   parseState(state: JsonValue): State;
   parseMove(move: JsonValue): Move | undefined;
   setup(context: GameContext): State;
@@ -36,8 +47,14 @@ interface GameRules<State, Move> {
 }
 
 export function defineGame<State extends JsonValue, Move>(summary: GameSummary, rules: GameRules<State, Move>): GameModule {
+  const continuation = rules.crossSession;
   return {
     summary,
+    crossSession: continuation && {
+      absence: continuation.absence,
+      restore: continuation.restore && ((state, seats) =>
+        rules.parseState(continuation.restore!(rules.parseState(state), seats))),
+    },
     setup: (context) => rules.setup(context),
     move(state, move, actor, context) {
       const parsed = rules.parseMove(move);

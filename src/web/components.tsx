@@ -1,6 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 
+const deadlineFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+
+export function PauseDeadline({ deadline }: { deadline: string }) {
+  return <p>保留至 <time dateTime={deadline}>{deadlineFormat.format(new Date(deadline))}</time></p>;
+}
+
 export function Feedback({ error, notice }: { error?: string; notice?: string }) {
   return <>
     {error && <p className="feedback feedback-error" role="alert">{error}</p>}

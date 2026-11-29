@@ -15,6 +15,7 @@ interface SettingsRow {
   guest_can_join: boolean;
   guest_session_hours: number;
   account_session_days: number;
+  paused_match_hours: number;
   smtp: SmtpSettings;
   smtp_secret: string | null;
 }
@@ -25,6 +26,7 @@ function settingsView(row: SettingsRow): PlatformSettings {
     guestCanJoin: row.guest_can_join,
     guestSessionHours: row.guest_session_hours,
     accountSessionDays: row.account_session_days,
+    pausedMatchHours: row.paused_match_hours,
     smtp: { ...row.smtp, passwordConfigured: row.smtp_secret !== null },
   };
 }
@@ -45,6 +47,7 @@ const updateInput = z.strictObject({
   guestCanJoin: z.boolean().optional(),
   guestSessionHours: z.number().int().min(1).max(limits.guestSessionHours).optional(),
   accountSessionDays: z.number().int().min(1).max(limits.accountSessionDays).optional(),
+  pausedMatchHours: z.number().int().min(1).max(limits.pausedMatchHours).optional(),
   smtp: smtpInput.optional(),
 });
 
@@ -132,7 +135,7 @@ export function settingsRoutes(app: FastifyInstance, pool: Pool, config: Config,
 
       const { rows: [updated] } = await client.query<SettingsRow>(`UPDATE settings
         SET guest_can_create = $1, guest_can_join = $2, guest_session_hours = $3,
-            account_session_days = $4, smtp = $5, smtp_secret = $6
+            account_session_days = $4, smtp = $5, smtp_secret = $6, paused_match_hours = $7
         WHERE id = 1 RETURNING *`, [
         patch.guestCanCreate ?? row.guest_can_create,
         patch.guestCanJoin ?? row.guest_can_join,
@@ -140,6 +143,7 @@ export function settingsRoutes(app: FastifyInstance, pool: Pool, config: Config,
         patch.accountSessionDays ?? row.account_session_days,
         smtp,
         storedSecret,
+        patch.pausedMatchHours ?? row.paused_match_hours,
       ]);
       return settingsView(updated);
     });

@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentType } from 'react';
-import { paperPaths } from '../shared/paper-paths.ts';
 import type { GameView, JsonValue, RoomView } from '../shared/platform.ts';
 import { ApiError, api, useTask } from './api.ts';
 import { CardActions, CardPlay } from './card-play.tsx';
 import { Feedback } from './components.tsx';
-import { PaperPathsPanel } from './paper-paths.tsx';
 import { outcomeLabels, rememberResult } from './results.ts';
 
 export interface GamePanelProps {
@@ -16,9 +14,7 @@ export interface GamePanelProps {
   members: RoomView['members'];
 }
 
-const gamePanels: readonly { gameId: string; version: string; panel: ComponentType<GamePanelProps> }[] = [
-  { gameId: paperPaths.id, version: paperPaths.version, panel: PaperPathsPanel },
-];
+const gamePanels: readonly { gameId: string; version: string; panel: ComponentType<GamePanelProps> }[] = [];
 
 function DefaultGamePanel({ view, revision, submit, busy }: GamePanelProps) {
   return <>

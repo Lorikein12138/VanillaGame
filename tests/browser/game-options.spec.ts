@@ -5,7 +5,7 @@ import { optionGameId, optionModules } from '../fixtures/game-options.ts';
 import { startRoomFixture } from '../fixtures/rooms.ts';
 
 async function enter(page: Page, lobby: string) {
-  await page.goto(lobby);
+  await page.goto(`${lobby}/${optionGameId}/lobby`);
   await page.getByRole('button', { name: '以游客身份进入' }).click();
   await expect(page.getByText(/欢迎回来，游客/)).toBeVisible();
 }
@@ -30,7 +30,8 @@ test('saves room options from mobile and keyboard controls and updates the other
     await page.getByRole('link', { name: '创建房间' }).click();
     await page.getByRole('button', { name: '创建房间' }).click();
     await expect(editor).toBeVisible();
-    const roomId = new URL(page.url()).searchParams.get('id');
+    const number = new URL(page.url()).pathname.split('/').at(-1);
+    const { roomId } = await page.request.get(`${lobby}/api/room-directory/${optionGameId}/${number}`).then((response) => response.json());
     expect(roomId).toBeTruthy();
     const roomApi = `${lobby}/api/rooms/${roomId}`;
     const action = (data: object) => page.request.post(`${roomApi}/actions`, { data, headers: { origin: lobby } });

@@ -83,7 +83,15 @@ export async function createApp({
   if (config.production) {
     const index = await readFile(new URL('index.html', webRoot), 'utf8');
     await app.register(staticFiles, { root: fileURLToPath(new URL('assets/', webRoot)), prefix: '/assets/', immutable: true, maxAge: '1y' });
-    app.get('/', async (_request, reply) => reply.header('cache-control', 'no-cache').type('text/html; charset=utf-8').send(index));
+    const pages = ['/', '/:gameId/lobby', '/:gameId/lobby/create', '/:gameId/lobby/invite', '/:gameId/room/:number',
+      '/:gameId/room/:number/:code', '/:gameId/game/:number', '/rooms/:id', '/invite', '/invite/resume', '/account',
+      '/login', '/register', '/forgot', '/verify', '/reset', '/results/:playerId', '/console'];
+    for (const path of pages) {
+      app.get<{ Params: { gameId?: string; code?: string } }>(path, async (request, reply) => {
+        if (request.params.gameId === 'api' || request.params.gameId === 'assets') return reply.callNotFound();
+        return reply.header('cache-control', request.params.code === undefined ? 'no-cache' : 'no-store').type('text/html; charset=utf-8').send(index);
+      });
+    }
   }
 
   return app;

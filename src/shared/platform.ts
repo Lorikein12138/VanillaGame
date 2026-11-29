@@ -27,6 +27,7 @@ export interface GameSummary {
   name: string;
   minPlayers: number;
   maxPlayers: number;
+  cover?: string;
 }
 
 export interface ManagedGame extends GameSummary {
@@ -56,15 +57,20 @@ export type RoomVisibility = 'public' | 'private';
 
 export interface PublicRoom {
   id: string;
+  number: string;
   name: string;
   game: GameSummary;
   capacity: number;
   occupied: number;
 }
 
+export type RoomDirectoryEntry = { kind: 'member'; roomId: string } | { kind: 'public'; room: PublicRoom };
+
 export interface MyRoom {
   roomId: string;
+  roomNumber: string;
   roomName: string;
+  gameId: string;
   gameName: string;
   gameVersion: string;
   status: 'waiting' | 'active';
@@ -86,6 +92,7 @@ export interface RoomMember {
 
 export interface RoomView {
   id: string;
+  number: string;
   name: string;
   game: GameSummary;
   capacity: number;
@@ -119,6 +126,7 @@ export interface MatchContinuation {
 
 export interface PausedMatch {
   roomId: string;
+  roomNumber: string;
   roomName: string;
   gameId: string;
   gameName: string;

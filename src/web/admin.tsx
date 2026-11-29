@@ -159,7 +159,7 @@ export function AdminPage({ player, loading }: { player: Player | null; loading:
     {loading ? <p role="status">正在验证管理员身份…</p> : player?.role === 'admin'
       ? <Settings player={player} />
       : <div className="panel form-panel"><Feedback error="此页面需要管理员权限。" />
-        {!player && <a href="/?view=login">登录账号</a>}
+        {!player && <a href="/login">登录账号</a>}
       </div>}
   </Page>;
 }

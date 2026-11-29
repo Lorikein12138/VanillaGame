@@ -19,7 +19,7 @@ test('plays from two personalized sessions, retries and keeps guest results with
   const friendContext = await browser.newContext({ viewport: page.viewportSize()!, isMobile, hasTouch: isMobile });
   const friend = await friendContext.newPage();
   const lobby = fixture.origin;
-  const accountPage = `${lobby}/?view=account`;
+  const accountPage = `${lobby}/account`;
   const actions = (member: Page) => member.getByRole('button', { name: '推进验收计数' });
   const board = (member: Page) => member.getByRole('region', { name: '对局', exact: true });
   const visibleResults = (member: Page) => member.getByRole('region', { name: '我的战绩' }).getByRole('listitem');
@@ -27,7 +27,7 @@ test('plays from two personalized sessions, retries and keeps guest results with
   try {
     await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [fixtureGame.id]);
     await fixture.pool.query(`UPDATE settings SET smtp = smtp || '{"enabled": true, "sender": "game@example.com"}'::jsonb`);
-    await Promise.all([page.goto(lobby), friend.goto(lobby)]);
+    await Promise.all([page.goto(`${lobby}/${fixtureGame.id}/lobby`), friend.goto(`${lobby}/${fixtureGame.id}/lobby`)]);
     await Promise.all([guest(page), guest(friend)]);
     const session = await friend.request.get(`${lobby}/api/session`).then((response) => response.json()) as Session;
     await page.getByRole('link', { name: '创建房间' }).click();
@@ -88,7 +88,7 @@ test('plays from two personalized sessions, retries and keeps guest results with
 
     await page.getByRole('button', { name: '退出游客会话' }).click();
     await expect(page).toHaveURL(`${lobby}/`);
-    await guest(page);
+    expect(await page.request.get(`${lobby}/api/session`).then((response) => response.json())).toEqual({ player: null });
     await page.goto(accountPage);
     await expect(page.getByText('暂无对局记录。')).toBeVisible();
 
@@ -102,7 +102,7 @@ test('plays from two personalized sessions, retries and keeps guest results with
     const upgraded = await friend.request.get(`${lobby}/api/session`).then((response) => response.json()) as Session;
     expect(upgraded.player).toMatchObject({ id: session.player?.id, kind: 'account' });
 
-    await page.goto(`${lobby}/?view=login`);
+    await page.goto(`${lobby}/login`);
     await page.getByRole('textbox', { name: '邮箱' }).fill(account.email);
     await page.getByLabel('密码', { exact: true }).fill(account.password);
     await page.getByRole('button', { name: '登录', exact: true }).click();

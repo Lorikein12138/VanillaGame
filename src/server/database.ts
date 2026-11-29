@@ -5,7 +5,7 @@ import type { Pool, PoolClient } from 'pg';
 
 const migrations = [
   '001_foundation.sql', '002_rooms.sql', '003_matches.sql', '004_match_resume.sql',
-  '005_game_options.sql', '006_room_member_lookup.sql',
+  '005_game_options.sql', '006_room_member_lookup.sql', '007_room_numbers.sql',
 ];
 const temporaryConnectionErrors = new Set([
   'ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'ETIMEDOUT', 'EAI_AGAIN',

@@ -119,7 +119,7 @@ const inactiveLink = () => new HttpError(400, 'INVALID_LINK', '此链接已失�
 
 function emailLink(config: Config, view: string, value: string) {
   const url = new URL('/', config.publicUrl);
-  url.searchParams.set('view', view);
+  url.pathname = `/${view}`;
   url.hash = new URLSearchParams({ token: value }).toString();
   return url.href;
 }
@@ -141,7 +141,7 @@ export function authRoutes(app: FastifyInstance, pool: Pool, config: Config, aut
     const id = randomUUID();
     const session = await transaction(pool, async (client) => {
       const { rows: [row] } = await client.query<PrincipalRow>(`INSERT INTO principals (id, kind, display_name, results_public)
-        VALUES ($1, 'guest', $2, false) RETURNING *`, [id, input.displayName ?? `游客 ${id.slice(0, 4).toUpperCase()}`]);
+        VALUES ($1, 'guest', $2, false) RETURNING *`, [id, input.displayName ?? `游客 #${id.slice(0, 4).toUpperCase()}`]);
       return issueSession(client, playerView(row));
     });
     return auth.respondWithSession(reply, session);

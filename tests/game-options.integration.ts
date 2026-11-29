@@ -230,7 +230,7 @@ test('serializes competing one-player saves and opening, and restores the select
   await expectError(owner.action(newRoom, change(newRoom, edited)), 400, 'INVALID_GAME_OPTIONS');
   const response = await owner.action(room, continuation(paused, 'reopen'));
   assert.equal(response.status, 200);
-  const { room: reopened } = await response.json() as { room: RoomView };
+  const reopened = await response.json() as RoomView;
   const resumed = await snapshot(owner.action(room, continuation(reopened, 'resume')));
   assert.equal(resumed.game.version, '2');
   assert.equal(resumed.match?.id, started.match?.id);

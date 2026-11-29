@@ -5,14 +5,13 @@ import type { GameOptions, GameSummary } from '../shared/platform.ts';
 import type { Auth } from './auth.ts';
 import type { GameModule } from './game-module.ts';
 import { registerGameOptions } from './game-options.ts';
-import { paperPathsModule } from './paper-paths.ts';
 import { HttpError, parse } from './schemas.ts';
 
-export const registeredGames: readonly GameModule[] = [paperPathsModule];
+export const registeredGames: readonly GameModule[] = [];
 
 export function gameSummary(module: GameModule): GameSummary {
-  const { id, version, default: isDefault, name, minPlayers, maxPlayers } = module.summary;
-  return { id, version, default: isDefault, name, minPlayers, maxPlayers };
+  const { id, version, default: isDefault, name, minPlayers, maxPlayers, cover } = module.summary;
+  return { id, version, default: isDefault, name, minPlayers, maxPlayers, ...(cover ? { cover } : {}) };
 }
 
 type Connection = Pool | PoolClient;
@@ -36,6 +35,7 @@ export async function createGameCatalog(pool: Pool, modules: readonly GameModule
     const game = module.summary;
     const existing = versions.get(game.id) ?? new Map<string, GameModule>();
     if (!/^[a-z0-9][a-z0-9-]{0,119}$/.test(game.id) || !game.version || !game.name || existing.has(game.version)
+      || (game.cover && !/^\/assets\/[\w-][\w.-]*\.(?:avif|webp|png|jpe?g)$/i.test(game.cover))
       || !Number.isSafeInteger(game.minPlayers) || !Number.isSafeInteger(game.maxPlayers)
       || game.minPlayers < 1 || game.maxPlayers < game.minPlayers || game.maxPlayers > 2_147_483_647) {
       throw new Error(`Invalid game registration ${game.id}@${game.version}`);

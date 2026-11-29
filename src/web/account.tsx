@@ -3,8 +3,9 @@ import type { FormEvent } from 'react';
 import { limits } from '../shared/platform.ts';
 import type { MyRoomsPage, PausedMatch, Player, Results, Session } from '../shared/platform.ts';
 import { ApiError, api, errorText, field, useQuery, useTask } from './api.ts';
-import { Feedback, Page, PauseDeadline, roomUrl } from './components.tsx';
+import { Feedback, Page, PauseDeadline } from './components.tsx';
 import { localResults, mergeResults, outcomeLabels } from './results.ts';
+import { resultsUrl, roomUrl } from './routes.ts';
 
 export const authViews = ['login', 'register', 'verify', 'forgot', 'reset'] as const;
 export type AuthView = typeof authViews[number];
@@ -17,7 +18,9 @@ const authCopy = {
   reset: { heading: '重设密码', intro: '设置新的密码后，其他设备需重新登录。', action: '保存新密码' },
 };
 
-export function AuthPage({ view, player, onLogin }: { view: AuthView; player?: Player | null; onLogin?: (player: Player | null) => void }) {
+export function AuthPage({ view, player, onLogin, onCancel }: {
+  view: AuthView; player?: Player | null; onLogin?: (player: Player | null) => void; onCancel?: () => void;
+}) {
   const task = useTask();
   const copy = authCopy[view];
   const linkForm = view === 'verify' || view === 'reset';
@@ -40,16 +43,16 @@ export function AuthPage({ view, player, onLogin }: { view: AuthView; player?: P
           return '如果此邮箱已注册，你将收到一封重设密码的邮件。';
         case 'reset':
           await api('/auth/reset-password', 'POST', { token, password });
-          location.replace('/?view=login');
+          location.replace('/login');
           return;
         case 'verify':
           await api('/auth/verify-email', 'POST', { token, password });
-          location.replace('/?view=account');
+          location.replace('/account');
           return;
         case 'login': {
           const session = await api<Session>('/auth/login', 'POST', { email, password });
           if (onLogin) onLogin(session.player);
-          else location.replace('/?view=account');
+          else location.replace('/account');
           return;
         }
       }
@@ -57,7 +60,7 @@ export function AuthPage({ view, player, onLogin }: { view: AuthView; player?: P
   }
 
   if (player?.kind === 'account' && (view === 'login' || view === 'register')) return <Page title={copy.heading}>
-    <div className="panel form-panel"><p>当前已登录 {player.displayName}。</p><a href="/?view=account">查看账户</a></div>
+    <div className="panel form-panel"><p>当前已登录 {player.displayName}。</p><a href="/account">查看账户</a></div>
   </Page>;
 
   return <Page title={copy.heading} intro={copy.intro}>
@@ -80,9 +83,10 @@ export function AuthPage({ view, player, onLogin }: { view: AuthView; player?: P
         </fieldset>
       </form>}
       <div className="form-links">
-        {view !== 'login' && <a href="/?view=login">返回登录</a>}
-        {(view === 'login' || view === 'verify') && <a href="/?view=register">注册账号</a>}
-        {(view === 'login' || view === 'reset') && <a href="/?view=forgot">找回密码</a>}
+        {onCancel && <button className="text-button" type="button" onClick={onCancel}>返回上一步</button>}
+        {view !== 'login' && <a href="/login">返回登录</a>}
+        {(view === 'login' || view === 'verify') && <a href="/register">注册账号</a>}
+        {(view === 'login' || view === 'reset') && <a href="/forgot">找回密码</a>}
       </div>
     </div>
   </Page>;
@@ -155,7 +159,7 @@ function MyRoomsPanel({ viewerId }: { viewerId: string }) {
       {!data && request && !sessionChanged && <p role="status">正在读取我的房间…</p>}
       {sessionChanged && <>
         <Feedback error="当前会话已变化或失效，请重新加载账户。" />
-        <a className="soft-button" href="/?view=account">重新加载账户</a>
+        <a className="soft-button" href="/account">重新加载账户</a>
       </>}
       {data?.rooms.length === 0 && <p>当前没有可返回的房间或进行中的对局。</p>}
       {!!data?.rooms.length && <ul className="game-list my-rooms">
@@ -164,7 +168,7 @@ function MyRoomsPanel({ viewerId }: { viewerId: string }) {
             <strong>{room.roomName}</strong>
             <p className="description">{room.gameName} · 版本 {room.gameVersion} · {room.status === 'waiting' ? '等候开局' : '对局进行中'}</p>
           </div>
-          {room.availability === 'available' ? <a className="soft-button" href={roomUrl(room.roomId)}>
+          {room.availability === 'available' ? <a className="soft-button" href={roomUrl(room.gameId, room.roomNumber, room.status === 'active')}>
             {room.status === 'waiting' ? '打开房间' : '返回对局'}
           </a> : <p>{room.availability === 'disabled' ? '此游戏已停用' : '原游戏版本暂不可用'}</p>}
         </li>)}
@@ -191,7 +195,7 @@ function PausedMatchesPanel() {
             <p className="description">{entry.gameName} · 版本 {entry.gameVersion} · {entry.phase === 'paused' ? '已暂停' : '正在召回原玩家'}</p>
             <PauseDeadline deadline={entry.deadline} />
           </div>
-          {entry.available ? <a className="soft-button" href={roomUrl(entry.roomId)}>打开对局</a>
+          {entry.available ? <a className="soft-button" href={roomUrl(entry.gameId, entry.roomNumber, true)}>打开对局</a>
             : <p>当前不可续局</p>}
         </li>)}
       </ul>}
@@ -241,8 +245,8 @@ export function AccountPage({ player, onPlayer }: { player: Player; onPlayer: (p
             </fieldset>
           </form>
           <div className="form-links">
-            {!isAccount && <a href="/?view=register">注册账号</a>}
-            {player.role === 'admin' && <a href="/?view=admin">管理后台</a>}
+            {!isAccount && <><a href="/login">登录账号</a><a href="/register">注册账号</a></>}
+            {player.role === 'admin' && <a href="/console">管理后台</a>}
             <button className="text-button" type="button" disabled={logout.busy} onClick={() => void logout.run(async () => {
               await api('/auth/logout', 'POST', {});
               location.assign('/');
@@ -254,7 +258,7 @@ export function AccountPage({ player, onPlayer }: { player: Player; onPlayer: (p
       <section aria-labelledby="results-heading">
         <div className="section-heading">
           <h2 id="results-heading">我的战绩</h2>
-          {isAccount && player.resultsPublic && <a href={`/?view=results&player=${player.id}`}>公开战绩页</a>}
+          {isAccount && player.resultsPublic && <a href={resultsUrl(player.id)}>公开战绩页</a>}
         </div>
         <ResultPanel data={visibleResults} error={results.error} />
       </section>

@@ -32,7 +32,8 @@ const snapshot = (request: Promise<Response>, status = 200) => body<RoomView>(re
 const invitation = (request: Promise<Response>) => body<{ room: RoomView; code: string }>(request);
 const list = async (actor: Client) => (await body<{ matches: PausedMatch[] }>(actor.request('/me/paused-matches'))).matches;
 const myRooms = async (actor: Client) => (await body<MyRoomsPage>(actor.request('/me/rooms'))).rooms;
-const joinInvite = (actor: Client, code: string) => actor.request('/rooms/join-invite', 'POST', { code });
+const joinInvite = (actor: Client, room: RoomView, code: string) =>
+  actor.request('/rooms/join-invite', 'POST', { gameId: room.game.id, number: room.number, code });
 
 function privateView(room: RoomView) {
   assert.ok(room.match);
@@ -62,11 +63,11 @@ async function setup(fixture: Awaited<ReturnType<typeof startRoomFixture>>) {
 
 async function start(owner: Client, seats: Client[]) {
   const room = await snapshot(owner.request('/rooms', 'POST', {
-    gameId: fixtureGame.id, name: '续局验收', visibility: 'public', capacity: seats.length + 1,
+    gameId: fixtureGame.id, name: '续局验收', visibility: 'private', capacity: seats.length + 1,
   }), 201);
   const { code } = await body<{ code: string }>(owner.action(room, { action: 'invite' }));
   for (const seat of seats) {
-    await snapshot(seat.request(`/rooms/${room.id}/join`, 'POST', {}));
+    await snapshot(joinInvite(seat, room, code));
     await snapshot(seat.action(room, { action: 'ready', ready: true }));
   }
   return { room: await snapshot(owner.action(room, { action: 'start' })), code };
@@ -98,7 +99,7 @@ test('a persisted match reopens for its original host and returns each seat with
 
   const { room, code: firstRoomCode } = await start(owner, [late, early]);
   const activeEntry = {
-    roomId: room.id, roomName: room.name, gameName: room.game.name, gameVersion: room.game.version,
+    roomId: room.id, roomNumber: room.number, roomName: room.name, gameId: room.game.id, gameName: room.game.name, gameVersion: room.game.version,
     status: 'active', availability: 'available',
   };
   assert.deepEqual(await myRooms(owner), [activeEntry]);
@@ -131,7 +132,7 @@ test('a persisted match reopens for its original host and returns each seat with
   assert.equal((await stream.next()).value?.data.code, 'MATCH_EPOCH_CHANGED');
   assert.equal((await stream.next()).done, true);
   await expectError(early.action(room, move(paused)), 409, 'MATCH_NOT_ACTIVE');
-  await expectError(joinInvite(late, firstRoomCode), 404, 'INVALID_INVITE');
+  await expectError(joinInvite(late, room, firstRoomCode), 404, 'INVALID_INVITE');
   await expectError(owner.action(room, { ...pause, action: 'reopen' }), 409, 'COMMAND_ID_REUSED');
   await expectError(owner.action(room, versioned(played, 'reopen')), 409, 'STALE_REVISION');
   shell(await snapshot(owner.action(room, { action: 'start' })), 'paused', true);
@@ -171,15 +172,15 @@ test('a persisted match reopens for its original host and returns each seat with
   const rotated = await invitation(owner.action(room, rotate));
   assert.equal(rotated.room.continuation?.inviteRevision, rotated.room.revision);
   assert.deepEqual(await snapshot(owner.action(room, rotate)), rotated.room);
-  await expectError(joinInvite(early, reopened.code), 404, 'INVALID_INVITE');
-  await expectError(joinInvite(outsider, rotated.code), 404, 'INVALID_INVITE');
-  const earlyReturned = await snapshot(joinInvite(early, rotated.code));
+  await expectError(joinInvite(early, room, reopened.code), 404, 'INVALID_INVITE');
+  await expectError(joinInvite(outsider, room, rotated.code), 404, 'INVALID_INVITE');
+  const earlyReturned = await snapshot(joinInvite(early, room, rotated.code));
   shell(earlyReturned, 'reopening', true);
   assert.equal(earlyReturned.continuation?.inviteRevision, undefined);
   assert.equal((await snapshot(owner.room(room))).continuation?.inviteRevision, rotated.room.revision);
   assert.deepEqual(earlyReturned.continuation?.returned, [host.id, earlyPlayer.id]);
   assert.deepEqual(await myRooms(early), []);
-  assert.deepEqual(await snapshot(joinInvite(early, rotated.code)), earlyReturned);
+  assert.deepEqual(await snapshot(joinInvite(early, room, rotated.code)), earlyReturned);
   const currentStream = lateOtherBrowser.events(room.id, rotated.room.generation, stop.signal, rotated.room.pauseEpoch);
   const firstEvent = (await currentStream.next()).value;
   assert.equal(firstEvent?.event, 'room');
@@ -197,7 +198,7 @@ test('a persisted match reopens for its original host and returns each seat with
   assert.deepEqual(await myRooms(owner), [activeEntry]);
   assert.deepEqual(await myRooms(early), [activeEntry]);
   assert.deepEqual(await myRooms(lateOtherBrowser), []);
-  assert.equal(privateView(await snapshot(joinInvite(lateOtherBrowser, rotated.code))), lateMark);
+  assert.equal(privateView(await snapshot(joinInvite(lateOtherBrowser, room, rotated.code))), lateMark);
   assert.deepEqual(await myRooms(lateOtherBrowser), [activeEntry]);
   const resumedEvent = (await currentStream.next()).value;
   assert.equal(resumedEvent?.event, 'room');
@@ -211,12 +212,12 @@ test('a persisted match reopens for its original host and returns each seat with
   assert.equal(secondPause.continuation?.inviteRevision, undefined);
   const secondDeadline = secondPause.continuation?.deadline;
   assert.ok(new Date(secondDeadline!).valueOf() > Date.now() + 719 * 3_600_000);
-  await expectError(joinInvite(early, rotated.code), 404, 'INVALID_INVITE');
+  await expectError(joinInvite(early, room, rotated.code), 404, 'INVALID_INVITE');
   assert.deepEqual(await snapshot(owner.action(room, pause)), secondPause);
   const second = await invitation(owner.action(room, versioned(secondPause, 'reopen')));
   const [continueSecond, returnSecond] = await Promise.all([
     owner.action(room, versioned(second.room, 'resume')),
-    snapshot(joinInvite(early, second.code)),
+    snapshot(joinInvite(early, room, second.code)),
   ]);
   if (continueSecond.status === 409) {
     await expectError(Promise.resolve(continueSecond), 409, 'STALE_REVISION');
@@ -231,7 +232,7 @@ test('a persisted match reopens for its original host and returns each seat with
   assert.equal((await fixture.pool.query('SELECT 1 FROM match_results')).rowCount, 1);
   assert.equal((await fixture.pool.query('SELECT 1 FROM result_players')).rowCount, 1);
   assert.equal((await snapshot(late.room(room))).match, undefined);
-  await expectError(joinInvite(late, second.code), 404, 'INVALID_INVITE');
+  await expectError(joinInvite(late, room, second.code), 404, 'INVALID_INVITE');
 });
 
 test('a resume waiting on the room lock respects the DB cutoff and startup clears expired rooms without results', { timeout: 25_000 }, async (t) => {
@@ -259,7 +260,7 @@ test('a resume waiting on the room lock respects the DB cutoff and startup clear
   }
   await expectError(resume, 410, 'MATCH_RESUME_EXPIRED');
   await expectError(early.room(room), 410, 'MATCH_RESUME_EXPIRED');
-  await expectError(joinInvite(early, reopened.code), 404, 'INVALID_INVITE');
+  await expectError(joinInvite(early, room, reopened.code), 404, 'INVALID_INVITE');
   assert.deepEqual(await list(owner), []);
   const active = (await start(owner, [early])).room;
   const settled = await snapshot(early.action(active, move(await snapshot(owner.action(active, move(active))))));
@@ -279,6 +280,31 @@ test('a resume waiting on the room lock respects the DB cutoff and startup clear
   await expectError(owner.room(room), 404, 'ROOM_NOT_FOUND');
   assert.equal((await snapshot(owner.room(other))).match?.status, 'active');
   assert.equal((await snapshot(early.room(active))).match?.status, 'finished');
+});
+
+test('public reopening returns only original seats without issuing a credential', { timeout: 25_000 }, async (t) => {
+  const fixture = await startRoomFixture();
+  t.after(() => fixture.close());
+  const { admin, owner, early, outsider } = await setup(fixture);
+  const room = await snapshot(owner.request('/rooms', 'POST', {
+    gameId: fixtureGame.id, name: '公开续局', visibility: 'public', capacity: 2,
+  }), 201);
+  await snapshot(early.request(`/rooms/${room.id}/join`, 'POST', {}));
+  await snapshot(early.action(room, { action: 'ready', ready: true }));
+  const running = await snapshot(owner.action(room, { action: 'start' }));
+  const paused = await snapshot(owner.action(room, versioned(running, 'pause')));
+  const returns = (actor: Client) => actor.request(`/rooms/${room.id}/return`, 'POST', {});
+  await expectError(returns(early), 404, 'ROOM_NOT_FOUND');
+  const reopened = await snapshot(owner.action(room, versioned(paused, 'reopen')));
+  assert.equal(reopened.continuation?.phase, 'reopening');
+  assert.equal(reopened.continuation?.canRotateInvite, false);
+  const { rows: [row] } = await fixture.pool.query('SELECT invitation_digest FROM rooms WHERE id = $1', [room.id]);
+  assert.equal(row.invitation_digest, null);
+  await expectError(returns(outsider), 404, 'ROOM_NOT_FOUND');
+  await body(admin.request('/admin/settings', 'PATCH', { guestCanJoin: false }));
+  const returned = await snapshot(returns(early));
+  assert.equal(returned.continuation?.viewerReturned, true);
+  assert.deepEqual(await snapshot(returns(early)), returned);
 });
 
 test('migrates active, finished and legacy started rows from the previous schema', { timeout: 25_000 }, async (t) => {
@@ -327,13 +353,15 @@ test('migrates active, finished and legacy started rows from the previous schema
   assert.equal(finished.match?.status, 'finished');
   assert.equal(privateView(finished), '密签 1-migrated');
   const legacy = await snapshot(request(ids.legacy));
+  assert.equal(new Set([active.number, finished.number, legacy.number]).size, 3);
+  for (const { number } of [active, finished, legacy]) assert.match(number, /^[A-Z0-9]{16}$/);
   assert.equal(legacy.pauseEpoch, 0);
   assert.equal(legacy.status, 'started');
   assert.equal(legacy.match, undefined);
   assert.equal(legacy.continuation, undefined);
   assert.deepEqual(await body<MyRoomsPage>(fetch(`${fixture.origin}/api/me/rooms`, { headers: { cookie: `vanillagame=${cookie}` } })), {
     viewerId: ids.host,
-    rooms: [{ roomId: ids.active, roomName: 'active', gameName: fixtureGame.name, gameVersion: '1', status: 'active', availability: 'available' }],
+    rooms: [{ roomId: ids.active, roomNumber: active.number, roomName: 'active', gameId: fixtureGame.id, gameName: fixtureGame.name, gameVersion: '1', status: 'active', availability: 'available' }],
     nextCursor: null,
   });
   assert.deepEqual((await fixture.pool.query('SELECT action FROM match_commands WHERE command_id = $1', [ids.move])).rows, [{ action: 'move' }]);

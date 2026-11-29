@@ -3,8 +3,9 @@ import type { GameModule, GameSeat } from './game-module.ts';
 import { checkCommand, recordCommand, requireMatch } from './matches.ts';
 import type { MatchState, ResumeCommand } from './matches.ts';
 import { HttpError } from './schemas.ts';
-import { digestToken, newToken } from './security.ts';
 import { transaction } from './database.ts';
+import type { RoomVisibility } from '../shared/platform.ts';
+import { issueRoomInvite } from './room-invites.ts';
 
 type ResumeSeat = GameSeat & { returnedEpoch: number };
 
@@ -13,9 +14,10 @@ export function resumeExpired() {
 }
 
 export async function continueMatch(
-  client: PoolClient, roomId: string, match: MatchState | null, game: GameModule, seats: ResumeSeat[],
+  client: PoolClient, room: { id: string; visibility: RoomVisibility }, match: MatchState | null, game: GameModule, seats: ResumeSeat[],
   actorId: string, revision: number, command: ResumeCommand, pausedMatchHours?: number,
 ) {
+  const roomId = room.id;
   requireMatch(match);
   if (match.hostId !== actorId) throw new HttpError(403, 'HOST_REQUIRED', '只有原房主可执行此操作。');
   const receipt = await checkCommand(client, match.id, actorId, revision, command);
@@ -46,14 +48,13 @@ export async function continueMatch(
       [match.id, JSON.stringify(match.state)]);
     match.phase = 'active';
     match.deadline = null;
-  } else if ((action === 'reopen' && match.phase === 'paused') || (action === 'rotate-resume-invite' && match.pauseEpoch > 0
+  } else if ((action === 'reopen' && match.phase === 'paused') || (room.visibility === 'private' && action === 'rotate-resume-invite' && match.pauseEpoch > 0
       && (match.phase === 'reopening' || (match.phase === 'active' && seats.some((seat) => seat.returnedEpoch !== match.pauseEpoch))))) {
     if (action === 'reopen') match.phase = 'reopening';
     match.inviteRevision = revision + 1;
     await client.query('UPDATE matches SET phase = $2, resume_invite_revision = $3 WHERE id = $1',
       [match.id, match.phase, match.inviteRevision]);
-    code = newToken();
-    await client.query('UPDATE rooms SET invitation_digest = $2 WHERE id = $1', [roomId, digestToken(code)]);
+    if (room.visibility === 'private') code = await issueRoomInvite(client, roomId);
   } else {
     throw new HttpError(409, 'MATCH_PHASE_CHANGED', '当前对局状态无法执行此操作。');
   }

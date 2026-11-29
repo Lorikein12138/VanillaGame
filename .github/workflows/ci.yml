@@ -200,7 +200,7 @@ jobs:
           docker compose config --quiet
           docker compose up -d --build --wait --wait-timeout 60
 
-      - name: 检查正式游戏、开局和重启后的对局
+      - name: 检查平台深链与重启后的会话
         env:
           COOKIE_JAR: ${{ runner.temp }}/vanillagame-smoke
         run: |
@@ -212,41 +212,26 @@ jobs:
           }
           admin="$COOKIE_JAR.admin"
           host="$COOKIE_JAR.host"
-          friend="$COOKIE_JAR.friend"
-          touch "$admin" "$host" "$friend"
+          touch "$admin" "$host"
           request "$host" /health | jq -e '.status == "ok"' > /dev/null
-          curl --fail-with-body --silent --show-error "$PUBLIC_URL/" | grep -q 'VanillaGame'
+          for page in / /sample/lobby /sample/room/ABCD1234EFGH5678 /sample/room/ABCD1234EFGH5678/Z9Y8X7 /sample/game/ABCD1234EFGH5678 /account /console /login; do
+            curl --fail-with-body --silent --show-error "$PUBLIC_URL$page" | grep -q 'VanillaGame'
+          done
+          for missing in /api/lobby /api/room/example /assets/unknown.js; do
+            test "$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$PUBLIC_URL$missing")" = 404
+          done
           request "$host" /games | jq -e '.games == []' > /dev/null
           request "$host" /rooms | jq -e '.rooms == []' > /dev/null
           request "$admin" /auth/login -d "$(jq -cn --arg email "$ADMIN_EMAIL" --arg password "$ADMIN_PASSWORD" '{email:$email,password:$password}')" \
             | jq -e '.player.role == "admin"' > /dev/null
-          request "$admin" /admin/games | jq -e '.games[] | select(.id == "paper-paths" and .enabled == false)' > /dev/null
-          request "$admin" /admin/games/paper-paths -X PATCH -d '{"enabled":true}' \
-            | jq -e '.games[] | select(.id == "paper-paths" and .enabled == true)' > /dev/null
-          request "$host" /games | jq -e '.games == [{"id":"paper-paths","version":"1","default":true,"name":"纸路双线","minPlayers":2,"maxPlayers":6}]' > /dev/null
+          request "$admin" /admin/games | jq -e '.games == []' > /dev/null
           before="$(request "$host" /auth/guest -d '{}')"
-          request "$friend" /auth/guest -d '{}' | jq -e '.player.kind == "guest"' > /dev/null
-          id="$(request "$host" /rooms -d '{"name":"CI 纸路桌","gameId":"paper-paths","visibility":"public","capacity":2}' | jq -er '.id')"
-          request "$friend" "/rooms/$id/join" -d '{}' > /dev/null
-          request "$friend" "/rooms/$id/actions" -d '{"action":"ready","ready":true}' > /dev/null
-          started="$(request "$host" "/rooms/$id/actions" -d '{"action":"start"}')"
-          jq -e '.match.status == "active" and (.match.view.cardPlay.hand | length) == 5 and .match.view.details.drawCount == 48' <<< "$started" > /dev/null
-          actor="$host"
-          if ! jq -e '.match.view.actions | length > 0' <<< "$started" > /dev/null; then
-            actor="$friend"
-            started="$(request "$actor" "/rooms/$id")"
-          fi
-          command="$(jq -ce --arg commandId "$(cat /proc/sys/kernel/random/uuid)" \
-            '{action:"move",commandId:$commandId,expectedRevision:.revision,move:(.match.view.actions[0].move // error("missing action"))}' <<< "$started")"
-          played="$(request "$actor" "/rooms/$id/actions" -d "$command")"
-          jq -e --argjson before "$(jq -er '.revision' <<< "$started")" '.revision == ($before + 1)' <<< "$played" > /dev/null
-          host_room="$(request "$host" "/rooms/$id")"
+          jq -e '.player.kind == "guest" and (.player.displayName | test("^游客 #[0-9A-F]{4}$"))' <<< "$before" > /dev/null
           docker compose stop app db
           docker compose up -d --wait --wait-timeout 60
           after="$(request "$host" /session)"
           test "$before" = "$after"
-          test "$host_room" = "$(request "$host" "/rooms/$id")"
-          test "$played" = "$(request "$actor" "/rooms/$id")"
+          request "$admin" /admin/games | jq -e '.games == []' > /dev/null
 
       - name: 清理 CI 服务
         if: always()

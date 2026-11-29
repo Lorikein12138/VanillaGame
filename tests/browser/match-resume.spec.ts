@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import { fixtureGame, startRoomFixture } from '../fixtures/rooms.ts';
 
 async function enter(page: Page, origin: string) {
-  await page.goto(origin);
+  await page.goto(`${origin}/${fixtureGame.id}/lobby`);
   await page.getByRole('button', { name: '以游客身份进入' }).click();
   await expect(page.getByText(/欢迎回来，游客/)).toBeVisible();
 }
@@ -28,9 +28,13 @@ test('saves the table, reopens from the account and lets original guests return 
     await page.getByRole('link', { name: '创建房间' }).click();
     await page.getByRole('textbox', { name: '房间名称' }).fill('下次接着玩');
     await page.getByRole('spinbutton', { name: '座位数' }).fill('2');
+    await page.getByRole('button', { name: /可见范围/ }).click();
+    await page.getByRole('option', { name: '私密' }).click();
     await page.getByRole('button', { name: '创建房间' }).click();
     await expect(page.getByRole('heading', { name: '下次接着玩' })).toBeVisible();
-    await friend.getByRole('button', { name: '快速匹配' }).click();
+    await page.getByRole('button', { name: '生成邀请链接' }).click();
+    await friend.goto(await page.getByRole('textbox', { name: '邀请链接', exact: true }).inputValue());
+    await friend.getByRole('button', { name: '接受邀请', exact: true }).click();
     await friend.getByRole('button', { name: '准备', exact: true }).click();
     await page.getByRole('button', { name: '开始游戏' }).click();
     await expect(table(friend)).toContainText(/计数 0.*密签 2-/);
@@ -61,11 +65,11 @@ test('saves the table, reopens from the account and lets original guests return 
     const link = page.getByRole('textbox', { name: '续局邀请链接' });
     const secondLink = secondHost.getByRole('textbox', { name: '续局邀请链接' });
     const rotate = (host: Page) => host.getByRole('button', { name: '更新续局邀请' });
-    await expect(link).toHaveValue(/kind=resume#code=/);
+    await expect(link).toHaveValue(/\/room\/[A-Z0-9]{16}\/[A-Z0-9]{6}$/);
     const oldInvite = await link.inputValue();
     await secondHost.goto(page.url());
     await rotate(secondHost).click();
-    await expect(secondLink).toHaveValue(/kind=resume#code=/);
+    await expect(secondLink).toHaveValue(/\/room\/[A-Z0-9]{16}\/[A-Z0-9]{6}$/);
     await expect(link).toHaveCount(0);
     await expect(page.getByRole('button', { name: '复制邀请码' })).toHaveCount(0);
 
@@ -111,23 +115,23 @@ test('saves the table, reopens from the account and lets original guests return 
     } finally {
       deliver.resolve();
     }
-    await expect(link).toHaveValue(/kind=resume#code=/);
+    await expect(link).toHaveValue(/\/room\/[A-Z0-9]{16}\/[A-Z0-9]{6}$/);
     const invite = await link.inputValue();
     expect(invite).not.toBe(oldInvite);
-    await expect(page.getByRole('textbox', { name: '续局邀请码' })).toHaveValue(/^[A-Za-z0-9_-]{43}$/);
+    await expect(page.getByRole('textbox', { name: '续局邀请码' })).toHaveValue(/^[A-Z0-9]{6}$/);
     await expect(page.getByText('已回席 1 / 2 人')).toBeVisible();
     await expect(page.getByText('轮到缺席玩家时，对局会等待该玩家回席。')).toBeVisible();
-    await expect(friend.getByRole('link', { name: '返回原座' })).toBeVisible();
+    await expect(friend.getByText('请向原房主索取本轮续局邀请。')).toBeVisible();
     await expect(table(friend)).toHaveCount(0);
     await outsider.goto(invite);
-    await outsider.getByRole('button', { name: '返回原座' }).click();
+    await outsider.getByRole('button', { name: '接受邀请', exact: true }).click();
     await expect(outsider.getByRole('alert')).toContainText('此邀请无效或已失效。');
     await friend.goto(oldInvite);
-    await friend.getByRole('button', { name: '返回原座' }).click();
+    await friend.getByRole('button', { name: '接受邀请', exact: true }).click();
     await expect(friend.getByRole('alert')).toContainText('此邀请无效或已失效。');
     await friend.goto(invite);
-    await expect(friend.getByText(/请登录开局时使用的账号/)).toBeVisible();
-    await friend.getByRole('button', { name: '返回原座' }).click();
+    await expect(friend.getByRole('heading', { name: '加入邀请房间' })).toBeVisible();
+    await friend.getByRole('button', { name: '接受邀请', exact: true }).click();
     await expect(table(friend)).toContainText(mark);
     await expect(table(page)).not.toContainText(mark);
     await expect(page.getByText('已回席 2 / 2 人')).toBeVisible();

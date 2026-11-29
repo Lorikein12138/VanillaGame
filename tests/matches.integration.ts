@@ -48,7 +48,7 @@ async function waitingRoom(owner: ReturnType<typeof client>, visitor: ReturnType
   const response = await owner.action(room, { action: 'invite' });
   assert.equal(response.status, 200);
   const { code } = await response.json();
-  await snapshot(visitor.request('/rooms/join-invite', 'POST', { code }));
+  await snapshot(visitor.request('/rooms/join-invite', 'POST', { gameId: room.game.id, number: room.number, code }));
   return { room: await snapshot(visitor.action(room, { action: 'ready', ready: true })), code };
 }
 
@@ -121,7 +121,7 @@ test('persisted actions, personalized streams, retry, atomic settlement and resu
   assert.deepEqual(started.members, room.members);
   assert.deepEqual(await snapshot(owner.action(room, { action: 'start' })), started);
   assert.equal((await fixture.pool.query('SELECT invitation_digest FROM rooms WHERE id = $1', [room.id])).rows[0].invitation_digest, null);
-  await expectError(outsider.request('/rooms/join-invite', 'POST', { code }), 404, 'INVALID_INVITE');
+  await expectError(outsider.request('/rooms/join-invite', 'POST', { gameId: room.game.id, number: room.number, code }), 404, 'INVALID_INVITE');
   await expectError(outsider.room(room), 404, 'ROOM_NOT_FOUND');
   await expectError(outsider.action(room, move(started)), 404, 'ROOM_NOT_FOUND');
 
@@ -233,7 +233,7 @@ test('old started rooms initialize once under their exact version after rollback
   assert.equal(waiting.status, 'waiting');
   assert.equal(waiting.revision, room.revision);
   assert.equal(waiting.match, undefined);
-  await snapshot(visitor.request('/rooms/join-invite', 'POST', { code }));
+  await snapshot(visitor.request('/rooms/join-invite', 'POST', { gameId: room.game.id, number: room.number, code }));
 
   await fixture.pool.query("UPDATE rooms SET status = 'started', game_version = '1' WHERE id = $1", [room.id]);
   const legacy = await snapshot(visitor.room(room));
@@ -241,7 +241,7 @@ test('old started rooms initialize once under their exact version after rollback
   assert.equal(legacy.status, 'started');
   assert.equal(legacy.match, undefined);
   await expectError(visitor.action(room, { action: 'start' }), 403, 'HOST_REQUIRED');
-  await expectError(visitor.request('/rooms/join-invite', 'POST', { code }), 404, 'INVALID_INVITE');
+  await expectError(visitor.request('/rooms/join-invite', 'POST', { gameId: room.game.id, number: room.number, code }), 404, 'INVALID_INVITE');
   await expectError(owner.action(room, { action: 'start' }), 500, 'INTERNAL_ERROR');
   assert.deepEqual(await snapshot(visitor.room(room)), legacy);
   assert.equal((await fixture.pool.query('SELECT 1 FROM matches')).rowCount, 0);

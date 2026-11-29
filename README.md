@@ -4,14 +4,9 @@ VanillaGame 是一个可自托管的浏览器桌游平台，提供大厅、游�
 
 ## 游戏目录
 
-《纸路双线》支持 2–6 人。新部署中游戏默认停用，管理员登录后在「管理后台 → 游戏模块」启用，随后玩家可从大厅创建房间或快速匹配。
+平台默认以空游戏目录启动。接入游戏并由管理员启用后，玩家从主页选择游戏，再进入独立大厅建房、匹配或使用邀请码。
 
-- 新对局使用 60 张牌，每人起手 5 张。数字牌可跟同色或同数字。封路和连行只能跟同色。特殊牌在路顶时，常规接牌须跟同色。
-- **封路**锁住该路线，直到下一位玩家的回合结束。**改道**可打到任一未封锁路线，并以自身颜色为该路线设定新的接牌颜色。
-- **连行**让你在另一路再出一张合法牌，也可主动结束连行。另一路被封锁或手中没有可接的牌时自动结束回合。每回合最多连行一次。
-- 可将牌拖到合法路线，也可点按或用键盘操作。只有一条合法路线时直接出牌，两条都合法时选择其中一条。
-- 无牌可出时摸一张并结束回合。摸牌堆耗尽后洗回已覆盖的牌，两路当前的顶牌留在桌面。仍无牌可摸时跳过。
-- 最先出完手牌获胜。全桌都无法出牌或摸牌时，手牌最少者获胜，并列最少者打平。房主可暂停，恢复时从原回合继续。
+游戏大厅为 `/{游戏标识}/lobby`，房间为 `/{游戏标识}/room/{房间号}`，开局后的对局为 `/{游戏标识}/game/{房间号}`。公开邀请直接分享房间地址，私密邀请在房间地址后附加 6 位邀请码。房间号和邀请码由大写英文字母和数字组成。账户和后台入口分别为 `/account` 和 `/console`。
 
 ## 本机启动
 
@@ -51,7 +46,7 @@ npm run build
 ```
 
 - `npm run test:integration` 需要显式设置 `TEST_DATABASE_URL` 指向独立测试数据库。用例为每次运行创建并清理随机测试 schema，覆盖会话、邮箱流程、房间权限、并发占座、私有手牌投影、玩法校验和规则版本冲突、旧房间迁移、游戏停用、暂停续局和赛果。
-- 浏览器测试使用单独保留的 Compose 项目。启动时设置供测试登录的 `ADMIN_EMAIL` 和 `ADMIN_PASSWORD`。运行 `npm run build` 和 `npx playwright install chromium`，设置 `BROWSER_BASE_URL`、`BROWSER_ADMIN_EMAIL`、`BROWSER_ADMIN_PASSWORD` 和 `TEST_DATABASE_URL`，再运行 `npm run test:browser`。房间用例在随机测试 schema 中启动临时应用实例，覆盖测试模块和生产注册的《纸路双线》。Windows 可用 `PLAYWRIGHT_CHANNEL=msedge` 选用已安装的 Edge。
+- 浏览器测试使用单独保留的 Compose 项目。启动时设置供测试登录的 `ADMIN_EMAIL` 和 `ADMIN_PASSWORD`。运行 `npm run build` 和 `npx playwright install chromium`，设置 `BROWSER_BASE_URL`、`BROWSER_ADMIN_EMAIL`、`BROWSER_ADMIN_PASSWORD` 和 `TEST_DATABASE_URL`，再运行 `npm run test:browser`。房间用例在随机测试 schema 中启动临时应用实例并注册专用测试模块。Windows 可用 `PLAYWRIGHT_CHANNEL=msedge` 选用已安装的 Edge。
 - 调用写 API 时需提供与 `PUBLIC_URL` 一致的 `Origin` 和 `Content-Type: application/json`。
 
 ## 持续集成
@@ -66,7 +61,7 @@ npm run build
 | `unit-tests` | 单元测试 |
 | `integration-tests` | 独立 PostgreSQL 上的 API、状态与并发集成测试 |
 | `browser-tests` | 独立 PostgreSQL 与实际应用上的桌面和移动端交互 |
-| `docker-smoke` | Compose 构建和健康检查、启用《纸路双线》并开局、重启后恢复会话和对局 |
+| `docker-smoke` | Compose 构建和健康检查、平台深链、空游戏目录、游客与管理员会话持久化 |
 
 分支使用 `类型/小写描述`，PR 和提交标题使用 `类型(范围): 中文描述`，提交只写标题。新增可构建、可运行或可部署的功能时，在同一个 PR 更新对应 CI 检查。
 

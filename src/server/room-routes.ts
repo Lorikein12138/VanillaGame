@@ -12,6 +12,10 @@ import { displayName, empty, HttpError, maxRulesRevision, parse, token } from '.
 
 const roomId = z.uuid();
 const gameId = z.string().max(120).regex(/^[a-z0-9][a-z0-9-]*$/);
+const roomNumber = z.string().regex(/^[A-Z0-9]{16}$/);
+const roomAddress = { gameId, number: roomNumber };
+const roomInvite = z.union([z.strictObject({ code: token }),
+  z.strictObject({ ...roomAddress, code: z.string().regex(/^[A-Z0-9]{6}$/) })]);
 const settings = {
   name: displayName,
   visibility: z.enum(['public', 'private']),
@@ -94,6 +98,13 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
 
   app.get('/api/rooms', async () => ({ rooms: await rooms.list() }));
 
+  app.get('/api/room-directory/:gameId/:number', async (request) => {
+    const address = z.object(roomAddress).safeParse(request.params);
+    if (!address.success) throw new HttpError(404, 'ROOM_NOT_FOUND', '没有可访问的房间。');
+    const actor = await auth.identify(request);
+    return rooms.locate(address.data.gameId, address.data.number, actor?.id ?? null);
+  });
+
   app.get('/api/me/rooms', async (request) => {
     const actor = await auth.requirePlayer(request);
     const { cursor } = parse(z.strictObject({ cursor: roomId.optional() }), request.query);
@@ -121,9 +132,17 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
 
   app.post('/api/rooms/join-invite', { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } }, async (request) => {
     const actor = await auth.requirePlayer(request);
-    const input = z.strictObject({ code: token }).safeParse(request.body);
+    const input = roomInvite.safeParse(request.body);
     if (!input.success) throw new HttpError(404, 'INVALID_INVITE', '此邀请无效或已失效。');
-    const room = await rooms.joinInvite(actor, input.data.code);
+    const room = await rooms.joinInvite(actor, input.data);
+    publish(room.id);
+    return room;
+  });
+
+  app.post<{ Params: { id: string } }>('/api/rooms/:id/return', async (request) => {
+    const actor = await auth.requirePlayer(request);
+    parse(empty, request.body);
+    const room = await rooms.returnPublic(actor, parse(roomId, request.params.id));
     publish(room.id);
     return room;
   });

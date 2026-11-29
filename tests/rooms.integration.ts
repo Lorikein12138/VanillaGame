@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import type { MyRoom, MyRoomsPage, RoomView } from '../src/shared/platform.ts';
+import { roomInviteDigest } from '../src/server/room-invites.ts';
 import { digestToken, newToken } from '../src/server/security.ts';
 import { client, expectError } from './fixtures/room-client.ts';
 import { fixtureAdmin, fixtureGame, olderFixtureGame, roomFixtureModules, startRoomFixture } from './fixtures/rooms.ts';
@@ -25,7 +26,8 @@ test('room lifecycle and stream against real PostgreSQL and HTTP', { timeout: 25
     actor.request(`/rooms/${room.id}/actions`, 'POST', input);
   const join = (actor: ReturnType<typeof client>, room: RoomView) => actor.request(`/rooms/${room.id}/join`, 'POST', {});
   const match = (actor: ReturnType<typeof client>) => actor.request('/match', 'POST', { gameId: fixtureGame.id });
-  const invite = (actor: ReturnType<typeof client>, code: string) => actor.request('/rooms/join-invite', 'POST', { code });
+  const invite = (actor: ReturnType<typeof client>, room: RoomView, code: string) =>
+    actor.request('/rooms/join-invite', 'POST', { gameId: room.game.id, number: room.number, code });
   const toggle = (enabled: boolean) => admin.request(`/admin/games/${fixtureGame.id}`, 'PATCH', { enabled });
   const gameDirectory = () => outside.request('/games');
   const perms = (guestCanCreate: boolean, guestCanJoin: boolean) =>
@@ -52,23 +54,33 @@ test('room lifecycle and stream against real PostgreSQL and HTTP', { timeout: 25
 
   assert.equal((await perms(true, false)).status, 200);
   const privateRoom = await (await create('private', 4, '私密房')).json() as RoomView;
+  assert.match(privateRoom.number, /^[A-Z0-9]{16}$/);
   assert.equal(privateRoom.game.version, fixtureGame.version);
   assert.equal(privateRoom.hostId, ownerPlayer.id);
   assert.deepEqual(await (await list()).json(), { rooms: [] });
   await expectError(outside.request(`/rooms/${privateRoom.id}`), 404, 'ROOM_NOT_FOUND');
   await expectError(join(outside, privateRoom), 404, 'ROOM_NOT_FOUND');
+  const privateAddress = `/room-directory/${privateRoom.game.id}/${privateRoom.number}`;
+  await expectError(outside.request(privateAddress), 404, 'ROOM_NOT_FOUND');
+  assert.deepEqual(await (await owner.request(privateAddress)).json(), { kind: 'member', roomId: privateRoom.id });
+  const oldCode = newToken();
+  await pool.query('UPDATE rooms SET invitation_digest = $2 WHERE id = $1', [privateRoom.id, digestToken(oldCode)]);
+  assert.equal((await owner.request('/rooms/join-invite', 'POST', { code: oldCode })).status, 200);
   const firstCode = (await (await action(owner, privateRoom, { action: 'invite' })).json()).code as string;
   const activeCode = (await (await action(owner, privateRoom, { action: 'invite' })).json()).code as string;
-  assert.equal((await pool.query('SELECT invitation_digest FROM rooms WHERE id = $1', [privateRoom.id])).rows[0].invitation_digest, digestToken(activeCode));
-  await expectError(invite(visitor, firstCode), 404, 'INVALID_INVITE');
-  await expectError(invite(visitor, newToken()), 404, 'INVALID_INVITE');
-  await expectError(invite(visitor, activeCode), 403, 'GUEST_JOIN_DISABLED');
+  assert.match(activeCode, /^[A-Z0-9]{6}$/);
+  assert.notEqual(firstCode, activeCode);
+  assert.equal((await pool.query('SELECT invitation_digest FROM rooms WHERE id = $1', [privateRoom.id])).rows[0].invitation_digest, roomInviteDigest(privateRoom.id, activeCode));
+  await expectError(visitor.request('/rooms/join-invite', 'POST', { gameId: 'other-game', number: privateRoom.number, code: activeCode }), 404, 'INVALID_INVITE');
+  await expectError(invite(visitor, privateRoom, firstCode), 404, 'INVALID_INVITE');
+  await expectError(visitor.request('/rooms/join-invite', 'POST', { code: newToken() }), 404, 'INVALID_INVITE');
+  await expectError(invite(visitor, privateRoom, activeCode), 403, 'GUEST_JOIN_DISABLED');
   await expectError(match(visitor), 403, 'GUEST_JOIN_DISABLED');
   assert.equal((await join(owner, privateRoom)).status, 200, 'seated guests can reopen their room');
 
   assert.equal((await perms(true, true)).status, 200);
   await expectError(match(outside), 404, 'NO_MATCH');
-  assert.equal((await invite(visitor, activeCode)).status, 200);
+  assert.equal((await invite(visitor, privateRoom, activeCode)).status, 200);
   await expectError(action(visitor, privateRoom, { action: 'settings', name: '无权限', visibility: 'public', capacity: 2 }), 403, 'HOST_REQUIRED');
   await expectError(action(owner, privateRoom, { action: 'start' }), 409, 'PLAYERS_NOT_READY');
   assert.equal((await perms(true, false)).status, 200);
@@ -82,16 +94,24 @@ test('room lifecycle and stream against real PostgreSQL and HTTP', { timeout: 25
   assert.equal((await action(visitor, privateRoom, { action: 'remove', playerId: ownerPlayer.id })).status, 200);
   await expectError(owner.request(`/rooms/${privateRoom.id}`), 404, 'ROOM_NOT_FOUND');
   assert.equal((await action(visitor, privateRoom, { action: 'leave' })).status, 200);
-  await expectError(invite(admin, activeCode), 404, 'INVALID_INVITE');
+  await expectError(invite(admin, privateRoom, activeCode), 404, 'INVALID_INVITE');
 
   assert.equal((await perms(true, true)).status, 200);
   const room = await (await create('public', 2, '最后一座')).json() as RoomView;
+  assert.notEqual(room.number, privateRoom.number);
+  const publicAddress = `/room-directory/${room.game.id}/${room.number}`;
+  const summary = await (await client(origin).request(publicAddress)).json();
+  assert.equal(summary.kind, 'public');
+  assert.equal(summary.room.number, room.number);
+  assert.equal((await action(owner, room, { action: 'invite' })).status, 200);
+  assert.equal((await pool.query('SELECT invitation_digest FROM rooms WHERE id = $1', [room.id])).rows[0].invitation_digest, null);
   assert.equal((await (await list()).json()).rooms[0].id, room.id);
   const contenders = [visitor, challenger];
   const joins = await Promise.all([join(visitor, room), match(challenger)]);
   assert.equal(joins.filter((response) => response.status === 200).length, 1);
   const winner = contenders[joins.findIndex((response) => response.status === 200)];
   assert.deepEqual(await (await list()).json(), { rooms: [] });
+  assert.equal((await (await outside.request(publicAddress)).json()).room.occupied, room.capacity);
   await expectError(join(outside, room), 409, 'ROOM_FULL');
   await expectError(action(owner, room, { action: 'remove', playerId: randomUUID() }), 400, 'INVALID_MEMBER');
   await expectError(action(winner, room, { action: 'start' }), 403, 'HOST_REQUIRED');
@@ -109,6 +129,7 @@ test('room lifecycle and stream against real PostgreSQL and HTTP', { timeout: 25
 
   const started = await (await action(owner, room, { action: 'start' })).json() as RoomView;
   assert.equal(started.status, 'started');
+  await expectError(outside.request(publicAddress), 404, 'ROOM_NOT_FOUND');
   assert.equal((await (await action(owner, room, { action: 'start' })).json()).revision, started.revision);
   await expectError(join(outside, room), 409, 'ROOM_LOCKED');
   await expectError(action(winner, room, { action: 'leave' }), 409, 'ROOM_LOCKED');
@@ -150,7 +171,7 @@ test('the private room list follows seats, exact game availability and stable ke
     return await response.json() as MyRoomsPage;
   };
   const entry = (room: RoomView, availability: MyRoom['availability'] = 'available', gameName = fixtureGame.name): MyRoom => ({
-    roomId: room.id, roomName: room.name, gameName, gameVersion: fixtureGame.version, status: 'waiting', availability,
+    roomId: room.id, roomNumber: room.number, roomName: room.name, gameId: room.game.id, gameName, gameVersion: fixtureGame.version, status: 'waiting', availability,
   });
   const create = async (visibility: 'public' | 'private', name: string) => {
     const response = await owner.request('/rooms', 'POST', { gameId: fixtureGame.id, capacity: 2, visibility, name });
@@ -171,7 +192,7 @@ test('the private room list follows seats, exact game availability and stable ke
   const privateRoom = await create('private', '满员私密房');
   const publicRoom = await create('public', '公开等待房');
   const { code } = await (await owner.action(privateRoom, { action: 'invite' })).json();
-  assert.equal((await visitor.request('/rooms/join-invite', 'POST', { code })).status, 200);
+  assert.equal((await visitor.request('/rooms/join-invite', 'POST', { gameId: privateRoom.game.id, number: privateRoom.number, code })).status, 200);
   assert.deepEqual(await list(visitor), { viewerId: visitorPlayer.id, rooms: [entry(privateRoom)], nextCursor: null });
   assert.deepEqual((await list(owner)).rooms.sort((a, b) => a.roomId.localeCompare(b.roomId)),
     [entry(privateRoom), entry(publicRoom)].sort((a, b) => a.roomId.localeCompare(b.roomId)));

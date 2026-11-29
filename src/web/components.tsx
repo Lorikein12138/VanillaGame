@@ -3,8 +3,6 @@ import type { KeyboardEvent, ReactNode } from 'react';
 
 const deadlineFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 
-export const roomUrl = (id: string) => `/?view=room&id=${encodeURIComponent(id)}`;
-
 export function PauseDeadline({ deadline }: { deadline: string }) {
   return <p>保留至 <time dateTime={deadline}>{deadlineFormat.format(new Date(deadline))}</time></p>;
 }
@@ -16,9 +14,12 @@ export function Feedback({ error, notice }: { error?: string; notice?: string })
   </>;
 }
 
-export function Page({ title, intro, children }: { title: string; intro?: string; children: ReactNode }) {
+export function Page({ title, intro, children, backHref = '/', backLabel = '主页' }: {
+  title: string; intro?: string; children: ReactNode; backHref?: string; backLabel?: string;
+}) {
+  useEffect(() => { document.title = `${title} · VanillaGame`; }, [title]);
   return <div className="page">
-    <a className="back-link" href="/">← 返回大厅</a>
+    <a className="back-link" href={backHref}>← 返回{backLabel}</a>
     <header className="page-heading">
       <h1>{title}</h1>
       {intro && <p>{intro}</p>}

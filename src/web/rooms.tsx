@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { limits } from '../shared/platform.ts';
-import type { GameSummary, MatchContinuation, Player, ResumeAction, RoomView, RoomVisibility, Session } from '../shared/platform.ts';
+import type { GameOptionValues, GameSummary, MatchContinuation, Player, ResumeAction, RoomView, RoomVisibility, Session } from '../shared/platform.ts';
 import { AuthPage } from './account.tsx';
 import { ApiError, api, errorText, field, useQuery, useTask } from './api.ts';
 import { Dropdown, Feedback, Page, PauseDeadline } from './components.tsx';
+import { GameOptionsEditor, SavedGameOptions } from './game-options.tsx';
 import { MatchPanel, useMatchCommand } from './matches.tsx';
 
 export const roomUrl = (id: string) => `/?view=room&id=${encodeURIComponent(id)}`;
@@ -333,9 +334,18 @@ function ResumeControls({ room, continuation, update, isHost }: {
   </div>;
 }
 
+interface OptionDraft {
+  revision: number;
+  base: GameOptionValues;
+  values: GameOptionValues;
+}
+
 export function RoomPage({ id, player }: { id: string; player: Player }) {
   const { room, update, end, reconnecting, error, retry } = useRoom(id, player.id);
   const task = useTask();
+  const optionTask = useTask();
+  const clearOptionStatus = optionTask.clear;
+  const [optionDraft, setOptionDraft] = useState<OptionDraft | null>(null);
   const [invite, setInvite] = useState('');
   const me = room?.members.find((member) => member.id === player?.id);
   const isHost = Boolean(me && room?.hostId === me.id);
@@ -343,13 +353,65 @@ export function RoomPage({ id, player }: { id: string; player: Player }) {
   const continuation = room?.continuation;
   const needsSetup = room?.status === 'started' && !room.match && !continuation;
   const allReady = Boolean(room && room.members.length >= room.game.minPlayers && room.members.every((member) => member.id === room.hostId || member.ready));
+  const gameOptions = room?.gameOptions;
+  const canEditOptions = Boolean(waiting && isHost && gameOptions);
+  const optionsDirty = canEditOptions && optionDraft !== null;
+  const optionsStale = optionsDirty && optionDraft.revision !== room?.rulesRevision;
+  const busy = task.busy || optionTask.busy;
+
+  useEffect(() => {
+    if (!canEditOptions) {
+      setOptionDraft(null);
+      clearOptionStatus();
+    }
+  }, [canEditOptions, clearOptionStatus]);
+
+  async function roomAction<Result>(input: object) {
+    try {
+      return await api<Result>(`/rooms/${id}/actions`, 'POST', input);
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.code === 'STALE_RULES') {
+        await api<RoomView>(`/rooms/${id}`).then(update).catch(() => {});
+      }
+      throw failure;
+    }
+  }
 
   function run(action: string, input: object = {}) {
     void task.run(async () => {
-      const result = await api<RoomView | { code: string } | { left: true }>(`/rooms/${id}/actions`, 'POST', { action, ...input });
+      const result = await roomAction<RoomView | { code: string } | { left: true }>({ action, ...input });
       if ('left' in result) location.replace('/');
       else if ('code' in result) setInvite(new URL(`/?view=invite#code=${result.code}`, location.origin).href);
       else update(result);
+    });
+  }
+
+  function changeOption(key: string, value: GameOptionValues[string]) {
+    if (!room || !gameOptions) return;
+    clearOptionStatus();
+    setOptionDraft((current) => {
+      const draft = current ?? { revision: room.rulesRevision, base: gameOptions.values, values: gameOptions.values };
+      const values = { ...draft.values, [key]: value };
+      return gameOptions.definitions.every((definition) => String(values[definition.key]) === String(draft.base[definition.key]))
+        ? null : { ...draft, values };
+    });
+  }
+
+  function saveOptions() {
+    if (!optionDraft || !gameOptions || optionsStale || busy) return;
+    void optionTask.run(async () => {
+      const options = Object.fromEntries(gameOptions.definitions.map((definition) => {
+        const value = optionDraft.values[definition.key];
+        if (definition.type !== 'integer') return [definition.key, value];
+        const integer = Number(value);
+        if (value === '' || !Number.isSafeInteger(integer) || integer < definition.min || integer > definition.max) {
+          throw new Error(`「${definition.label}」请输入 ${definition.min} 到 ${definition.max} 之间的整数。`);
+        }
+        return [definition.key, integer];
+      }));
+      update(await roomAction<RoomView>({ action: 'game-options', options, expectedRulesRevision: optionDraft.revision }));
+      setOptionDraft(null);
+      return '游戏设置已保存。';
     });
   }
 
@@ -382,35 +444,45 @@ export function RoomPage({ id, player }: { id: string; player: Player }) {
                 </div>
               </div>
               {waiting && isHost && member.id !== me?.id && <div className="room-actions">
-                <button className="soft-button" type="button" disabled={task.busy} onClick={() => run('transfer', { playerId: member.id })}>转让房主</button>
-                <button className="text-button" type="button" disabled={task.busy} onClick={() => run('remove', { playerId: member.id })}>移出房间</button>
+                <button className="soft-button" type="button" disabled={busy} onClick={() => run('transfer', { playerId: member.id })}>转让房主</button>
+                <button className="text-button" type="button" disabled={busy} onClick={() => run('remove', { playerId: member.id })}>移出房间</button>
               </div>}
             </li>)}
           </ul>
+          {gameOptions && !canEditOptions && <SavedGameOptions options={gameOptions} />}
           {waiting && me && <div className="room-controls">
             {isHost && !allReady && <p className="description">{room.members.length < room.game.minPlayers
               ? `至少需要 ${room.game.minPlayers} 人才能开局。` : '等待其他成员准备。'}</p>}
+            {optionsDirty && <p className="description">请先保存或还原游戏设置，再开始游戏。</p>}
             <div className="room-actions">
-              {isHost ? <button className="primary" type="button" disabled={task.busy || !allReady} onClick={() => run('start')}>开始游戏</button>
-                : <button className="primary" type="button" disabled={task.busy} onClick={() => run('ready', { ready: !me.ready })}>{me.ready ? '取消准备' : '准备'}</button>}
-              <button className="soft-button" type="button" disabled={task.busy} onClick={() => run('leave')}>离开房间</button>
+              {isHost ? <button className="primary" type="button" disabled={busy || !allReady || optionsDirty}
+                onClick={() => run('start', { expectedRulesRevision: room.rulesRevision })}>开始游戏</button>
+                : <button className="primary" type="button" disabled={busy} onClick={() => run('ready', {
+                  ready: !me.ready, expectedRulesRevision: room.rulesRevision,
+                })}>{me.ready ? '取消准备' : '准备'}</button>}
+              <button className="soft-button" type="button" disabled={busy} onClick={() => run('leave')}>离开房间</button>
             </div>
           </div>}
           {needsSetup && isHost && <button className="primary" type="button" disabled={task.busy} onClick={() => run('start')}>初始化对局</button>}
           {continuation && <ResumeControls room={room} continuation={continuation} update={update} isHost={isHost} />}
         </section>
         {room.match && <MatchPanel key={`${room.match.id}:${room.viewerId}:${room.pauseEpoch}`} room={room} match={room.match} update={update} />}
-        {waiting && isHost && <section className="panel form-panel room-settings" aria-labelledby="room-settings">
-          <h2 id="room-settings">房间设置</h2>
-          <RoomSettings key={JSON.stringify([room.name, room.visibility, room.capacity])} game={room.game} room={room}
-            busy={task.busy} onSave={(input) => run('settings', input)} />
-          <div className="room-controls">
-            <button className="soft-button" type="button" disabled={task.busy} onClick={() => run('invite')}>
-              {invite ? '更新邀请链接' : '生成邀请链接'}
-            </button>
-            {invite && <InviteLink link={invite} />}
-          </div>
-        </section>}
+        {waiting && isHost && <div className="room-side">
+          <section className="panel form-panel room-settings" aria-labelledby="room-settings">
+            <h2 id="room-settings">房间设置</h2>
+            <RoomSettings key={JSON.stringify([room.name, room.visibility, room.capacity])} game={room.game} room={room}
+              busy={busy} onSave={(input) => run('settings', input)} />
+            <div className="room-controls">
+              <button className="soft-button" type="button" disabled={busy} onClick={() => run('invite')}>
+                {invite ? '更新邀请链接' : '生成邀请链接'}
+              </button>
+              {invite && <InviteLink link={invite} />}
+            </div>
+          </section>
+          {gameOptions && <GameOptionsEditor definitions={gameOptions.definitions} values={optionDraft?.values ?? gameOptions.values}
+            busy={busy} saving={optionTask.busy} dirty={optionsDirty} stale={optionsStale} error={optionTask.error} notice={optionTask.notice}
+            onChange={changeOption} onSave={saveOptions} onReset={() => { setOptionDraft(null); clearOptionStatus(); }} />}
+        </div>}
       </div>}
     </>}
   </Page>;

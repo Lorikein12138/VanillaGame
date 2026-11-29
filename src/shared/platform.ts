@@ -33,6 +33,25 @@ export interface ManagedGame extends GameSummary {
   enabled: boolean;
 }
 
+interface GameOptionLabel {
+  readonly key: string;
+  readonly label: string;
+  readonly description?: string;
+}
+
+export type GameOptionDefinition = GameOptionLabel & (
+  | { readonly type: 'boolean'; readonly default: boolean }
+  | { readonly type: 'enum'; readonly default: string; readonly choices: readonly { readonly value: string; readonly label: string }[] }
+  | { readonly type: 'integer'; readonly default: number; readonly min: number; readonly max: number }
+);
+
+export type GameOptionValues = Readonly<Record<string, boolean | string | number>>;
+
+export interface GameOptions {
+  readonly definitions: readonly GameOptionDefinition[];
+  readonly values: GameOptionValues;
+}
+
 export type RoomVisibility = 'public' | 'private';
 
 export interface PublicRoom {
@@ -60,6 +79,8 @@ export interface RoomView {
   viewerId: string;
   status: 'waiting' | 'started';
   revision: number;
+  rulesRevision: number;
+  gameOptions?: GameOptions;
   generation: number;
   pauseEpoch: number;
   members: RoomMember[];

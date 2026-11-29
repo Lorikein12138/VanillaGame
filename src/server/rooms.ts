@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import type { GameSummary, PausedMatch, Player, PublicRoom, RoomMember, RoomView, RoomVisibility } from '../shared/platform.ts';
+import type { GameOptionValues, GameSummary, PausedMatch, Player, PublicRoom, RoomMember, RoomView, RoomVisibility } from '../shared/platform.ts';
 import { transaction } from './database.ts';
 import type { GameModule } from './game-module.ts';
+import { parseGameOptions } from './game-options.ts';
 import { gameDisabled, gameSummary } from './games.ts';
 import type { GameCatalog } from './games.ts';
 import { continueMatch, resumeExpired } from './match-resume.ts';
@@ -22,6 +23,8 @@ interface RoomRow {
   invitation_digest: string | null;
   status: 'waiting' | 'started' | 'closed';
   revision: number;
+  rules_revision: number;
+  game_options: GameOptionValues | null;
 }
 
 interface RoomState extends RoomRow {
@@ -32,9 +35,11 @@ interface RoomState extends RoomRow {
 type Access = { kind: 'direct' } | { kind: 'invite'; digest: string } | { kind: 'member'; pause?: boolean };
 type RoomAction =
   | { action: 'settings'; name: string; visibility: RoomVisibility; capacity: number }
+  | { action: 'game-options'; expectedRulesRevision: number; options: unknown }
   | { action: 'transfer' | 'remove'; playerId: string }
-  | { action: 'ready'; ready: boolean }
-  | { action: 'leave' | 'start' | 'invite' }
+  | { action: 'ready'; ready: boolean; expectedRulesRevision?: number }
+  | { action: 'start'; expectedRulesRevision?: number }
+  | { action: 'leave' | 'invite' }
   | MoveCommand | ResumeCommand;
 
 const noRoom = () => new HttpError(404, 'ROOM_NOT_FOUND', '没有可访问的房间。');
@@ -45,6 +50,9 @@ const versionUnavailable = () => new HttpError(409, 'GAME_VERSION_UNAVAILABLE', 
 const requireWaiting = (room: RoomRow) => {
   if (room.status !== 'waiting') throw new HttpError(409, 'ROOM_LOCKED', '对局已开始，座位已经锁定。');
 };
+const requireCurrentRules = (room: RoomRow, expected: number | undefined) => {
+  if (expected !== room.rules_revision) throw new HttpError(409, 'STALE_RULES', '房间规则已更新，请查看当前设置后再操作。');
+};
 
 const memberList = `COALESCE((
   SELECT jsonb_agg(jsonb_build_object(
@@ -53,16 +61,19 @@ const memberList = `COALESCE((
   FROM room_members m JOIN principals p ON p.id = m.principal_id WHERE m.room_id = r.id
 ), '[]'::jsonb) AS members`;
 
-function roomView(room: RoomState, game: GameModule, generation: number, actorId: string): RoomView {
+function roomView(room: RoomState, game: GameModule, generation: number, actorId: string, catalog: GameCatalog): RoomView {
   if (!room.host_id || room.status === 'closed') throw noRoom();
   const match = room.match;
   const pauseEpoch = match?.pauseEpoch ?? 0;
   const returned = room.members.filter((member) => member.returnedEpoch === pauseEpoch).map(({ id }) => id);
   const viewerReturned = returned.includes(actorId);
   const absence = game.crossSession?.absence;
+  const { definitions, values } = catalog.optionsFor(game);
   return {
     id: room.id, name: room.name, game: gameSummary(game), visibility: room.visibility, capacity: room.capacity,
     hostId: room.host_id, viewerId: actorId, status: room.status, revision: room.revision, generation, pauseEpoch,
+    rulesRevision: room.rules_revision,
+    gameOptions: definitions.length ? { definitions, values: room.game_options ?? values } : undefined,
     members: room.members.map(({ id, name, seat, ready }) => ({ id, name, seat, ready })),
     match: match?.phase === 'active' && viewerReturned ? matchView(match, game, actorId, lockedSeats(room)) : undefined,
     continuation: match && (absence || pauseEpoch > 0) ? {
@@ -134,7 +145,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
     if (room.match?.expired) throw resumeExpired();
     const game = catalog.get(room.game_id, room.game_version);
     if (!game) throw versionUnavailable();
-    return roomView(room, game, room.disabled_generation, principalId);
+    return roomView(room, game, room.disabled_generation, principalId, catalog);
   }
 
   async function create(actor: Player, input: { gameId: string; name: string; visibility: RoomVisibility; capacity: number }) {
@@ -147,12 +158,12 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
       if (!permissions.create) throw new HttpError(403, 'GUEST_CREATE_DISABLED', '当前仅允许登录账号创建房间。');
       const generation = await catalog.requireEnabled(client, gameId, true);
       const { rows: [room] } = await client.query<RoomRow>(`INSERT INTO rooms
-        (id, game_id, game_version, name, visibility, capacity, host_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [randomUUID(), gameId, version, input.name, input.visibility, input.capacity, actor.id]);
+        (id, game_id, game_version, name, visibility, capacity, host_id, game_options)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb) RETURNING *`,
+      [randomUUID(), gameId, version, input.name, input.visibility, input.capacity, actor.id, JSON.stringify(catalog.optionsFor(game).values)]);
       await client.query('INSERT INTO room_members (room_id, principal_id, seat) VALUES ($1, $2, 1)', [room.id, actor.id]);
       const host = { id: actor.id, name: actor.displayName, seat: 1, ready: false, returnedEpoch: 0 };
-      return roomView({ ...room, members: [host], match: null }, game, generation, actor.id);
+      return roomView({ ...room, members: [host], match: null }, game, generation, actor.id, catalog);
     });
   }
 
@@ -207,8 +218,13 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
     });
   }
 
-  async function revise(client: PoolClient, room: RoomState) {
-    await client.query('UPDATE rooms SET revision = revision + 1 WHERE id = $1', [room.id]);
+  async function revise(client: PoolClient, room: RoomState, rulesChanged = false) {
+    if (rulesChanged) {
+      await client.query('UPDATE room_members SET ready = false WHERE room_id = $1 AND ready', [room.id]);
+      for (const member of room.members) member.ready = false;
+      room.rules_revision++;
+    }
+    await client.query('UPDATE rooms SET revision = revision + 1, rules_revision = $2 WHERE id = $1', [room.id, room.rules_revision]);
     room.revision++;
   }
 
@@ -238,7 +254,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
         requireGuestJoin(mayJoin);
         await takeSeat(client, room, actor);
       }
-      return roomView(room, game, generation, actor.id);
+      return roomView(room, game, generation, actor.id, catalog);
     });
   }
 
@@ -266,7 +282,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
         if (!room || room.status !== 'waiting' || room.visibility !== 'public'
           || room.members.length >= room.capacity || room.members.some((member) => member.id === actor.id)) continue;
         await takeSeat(client, room, actor);
-        return roomView(room, game, generation, actor.id);
+        return roomView(room, game, generation, actor.id, catalog);
       }
       throw noMatch();
     });
@@ -280,12 +296,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
   async function updateSeats(client: PoolClient, room: RoomState, game: GameSummary, input: Extract<RoomAction, { action: 'settings' }>) {
     capacityWithin(game, input.capacity, room.members.length);
     if (room.name === input.name && room.visibility === input.visibility && room.capacity === input.capacity) return;
-    if (room.capacity !== input.capacity) {
-      await client.query('UPDATE room_members SET ready = false WHERE room_id = $1 AND principal_id <> $2 AND ready', [room.id, room.host_id]);
-      for (const member of room.members) {
-        if (member.id !== room.host_id) member.ready = false;
-      }
-    }
+    const capacityChanged = room.capacity !== input.capacity;
     const used = new Set(room.members.map((member) => member.seat));
     let seat = 1;
     for (const member of room.members) {
@@ -299,7 +310,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
     await client.query('UPDATE rooms SET name = $2, visibility = $3, capacity = $4 WHERE id = $1',
       [room.id, input.name, input.visibility, input.capacity]);
     Object.assign(room, { name: input.name, visibility: input.visibility, capacity: input.capacity });
-    await revise(client, room);
+    await revise(client, room, capacityChanged);
   }
 
   async function command(actor: Player, id: string, input: RoomAction) {
@@ -316,22 +327,25 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
           if (match.finish) await client.query('UPDATE rooms SET invitation_digest = NULL WHERE id = $1', [id]);
           await revise(client, room);
         }
-        return roomView(room, game, generation, actor.id);
+        return roomView(room, game, generation, actor.id, catalog);
       }
       if (input.action === 'pause' || input.action === 'reopen' || input.action === 'resume' || input.action === 'rotate-resume-invite') {
         const { changed, code } = await continueMatch(client, id, room.match, game, room.members, actor.id, room.revision, input, pauseHours);
         if (changed) await revise(client, room);
-        const view = roomView(room, game, generation, actor.id);
+        const view = roomView(room, game, generation, actor.id, catalog);
         return code ? { room: view, code } : view;
       }
       const isHost = room.host_id === actor.id;
       if (!isHost && input.action !== 'ready' && input.action !== 'leave') {
         throw new HttpError(403, 'HOST_REQUIRED', '只有房主可执行此操作。');
       }
+      const { definitions, values: defaults } = catalog.optionsFor(game);
+      const options = room.game_options ?? defaults;
       if (input.action === 'start') {
         if (!room.match) {
           // A legacy started room has frozen seats but no game state yet.
           if (room.status === 'waiting') {
+            if (definitions.length) requireCurrentRules(room, input.expectedRulesRevision);
             if (room.members.length < game.summary.minPlayers) {
               throw new HttpError(409, 'NOT_ENOUGH_PLAYERS', '当前人数未达到开局要求。');
             }
@@ -339,18 +353,29 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
               throw new HttpError(409, 'PLAYERS_NOT_READY', '请等待其他成员准备就绪。');
             }
           }
-          room.match = await startMatch(client, room.id, actor.id, game, lockedSeats(room));
-          await client.query("UPDATE rooms SET status = 'started', invitation_digest = NULL WHERE id = $1", [id]);
+          room.match = await startMatch(client, room.id, actor.id, game, lockedSeats(room), options);
+          await client.query(`UPDATE rooms SET status = 'started', invitation_digest = NULL,
+            game_options = COALESCE(game_options, $2::jsonb) WHERE id = $1`, [id, JSON.stringify(options)]);
+          room.game_options = options;
           room.status = 'started';
           await revise(client, room);
         }
-        return roomView(room, game, generation, actor.id);
+        return roomView(room, game, generation, actor.id, catalog);
       }
       requireWaiting(room);
       switch (input.action) {
         case 'settings':
           await updateSeats(client, room, game.summary, input);
           break;
+        case 'game-options': {
+          const next = parseGameOptions(definitions, input.options);
+          if (definitions.every(({ key }) => next[key] === options[key])) break;
+          requireCurrentRules(room, input.expectedRulesRevision);
+          await client.query('UPDATE rooms SET game_options = $2::jsonb WHERE id = $1', [id, JSON.stringify(next)]);
+          room.game_options = next;
+          await revise(client, room, true);
+          break;
+        }
         case 'transfer':
         case 'remove': {
           const member = room.members.find((seat) => seat.id === input.playerId);
@@ -363,6 +388,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
           break;
         }
         case 'ready': {
+          if (input.ready && definitions.length) requireCurrentRules(room, input.expectedRulesRevision);
           const member = room.members.find((seat) => seat.id === actor.id)!;
           if (member.ready !== input.ready) {
             await client.query('UPDATE room_members SET ready = $3 WHERE room_id = $1 AND principal_id = $2', [id, member.id, input.ready]);
@@ -389,7 +415,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
           return { code };
         }
       }
-      return roomView(room, game, generation, actor.id);
+      return roomView(room, game, generation, actor.id, catalog);
     });
   }
 

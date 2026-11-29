@@ -12,7 +12,7 @@ import type { GameModule } from './game-module.ts';
 import { createGameCatalog, gameRoutes, registeredGames } from './games.ts';
 import { profileRoutes } from './profile.ts';
 import { roomRoutes } from './room-routes.ts';
-import { HttpError } from './schemas.ts';
+import { HttpError, jsonBodyLimit } from './schemas.ts';
 import { createMailer, settingsRoutes } from './settings.ts';
 import type { MailDelivery } from './settings.ts';
 
@@ -34,7 +34,7 @@ export async function createApp({
     logger,
     logController: new Fastify.LogController({ disableRequestLogging: true }),
     trustProxy: config.trustedProxyHops ? (_address, hop) => hop < config.trustedProxyHops : false,
-    bodyLimit: 8192,
+    bodyLimit: jsonBodyLimit,
   });
   await app.register(cookie);
   await app.register(rateLimit, { global: false });

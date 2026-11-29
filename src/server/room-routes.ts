@@ -8,7 +8,7 @@ import type { Auth } from './auth.ts';
 import type { GameCatalog } from './games.ts';
 import { clearExpiredMatches } from './match-resume.ts';
 import { createRoomService } from './rooms.ts';
-import { displayName, empty, HttpError, parse, token } from './schemas.ts';
+import { displayName, empty, HttpError, maxRulesRevision, parse, token } from './schemas.ts';
 
 const roomId = z.uuid();
 const gameId = z.string().max(120).regex(/^[a-z0-9][a-z0-9-]*$/);
@@ -46,12 +46,15 @@ const versionedCommand = {
   commandId: z.uuid(),
 };
 const streamRevision = z.coerce.number().int().min(0).max(2_147_483_647).optional();
+const expectedRulesRevision = z.number().int().min(1).max(maxRulesRevision);
 
 const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('settings'), ...settings }),
+  z.strictObject({ action: z.literal('game-options'), expectedRulesRevision, options: z.unknown() }),
   z.strictObject({ action: z.enum(['transfer', 'remove']), playerId: roomId }),
-  z.strictObject({ action: z.literal('ready'), ready: z.boolean() }),
-  z.strictObject({ action: z.enum(['leave', 'start', 'invite']) }),
+  z.strictObject({ action: z.literal('ready'), ready: z.boolean(), expectedRulesRevision: expectedRulesRevision.optional() }),
+  z.strictObject({ action: z.literal('start'), expectedRulesRevision: expectedRulesRevision.optional() }),
+  z.strictObject({ action: z.enum(['leave', 'invite']) }),
   z.strictObject({
     action: z.literal('move'),
     ...versionedCommand,

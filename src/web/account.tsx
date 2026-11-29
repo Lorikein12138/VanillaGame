@@ -209,6 +209,13 @@ export function AccountPage({ player, onPlayer }: { player: Player; onPlayer: (p
   const logout = useTask();
   const isAccount = player.kind === 'account';
 
+  useEffect(() => {
+    const section = location.hash.slice(1);
+    if (section === 'my-rooms-heading' || section === 'results-heading') {
+      document.getElementById(section)?.scrollIntoView();
+    }
+  }, []);
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);

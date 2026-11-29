@@ -8,8 +8,9 @@ export const resultsUrl = (id: string) => `/results/${encodeURIComponent(id)}`;
 
 export function canonicalPage(url: URL) {
   if (url.pathname === '/') resolveLegacyPage(url);
+  if (/^\/(?:my-)?matches\/?$/.test(url.pathname)) url.pathname = '/matches';
   if (url.pathname === '/account') {
-    const destination = url.hash === '#my-rooms-heading' ? '/my-matches' : url.hash === '#results-heading' ? '/results' : null;
+    const destination = url.hash === '#my-rooms-heading' ? '/matches' : url.hash === '#results-heading' ? '/results' : null;
     if (destination) {
       url.pathname = destination;
       url.hash = '';

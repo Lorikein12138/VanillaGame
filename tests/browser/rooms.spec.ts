@@ -106,12 +106,16 @@ test('two sessions match, prepare, lock seats and exit on administrator disable'
       await ready.press('Enter');
     }
     await expect(page.getByText('已准备')).toBeVisible();
+    if (isMobile) await guest.getByRole('button', { name: '展开导航' }).click();
     await page.getByRole('button', { name: '开始游戏' }).click();
     await expect(guest.getByText('已开局，座位已锁定。')).toBeVisible();
     await expect(guest).toHaveURL(roomPath.replace('/room/', '/game/'));
     await expect(page).toHaveURL(roomPath.replace('/room/', '/game/'));
     await expect(guest.getByRole('button', { name: '离开房间' })).toHaveCount(0);
-    await guest.getByRole('link', { name: '我的对局', exact: true }).click();
+    await expect(guest.getByRole('navigation', { name: '主要导航' })).toHaveCount(0);
+    await expect(guest.locator('main[inert]')).toHaveCount(0);
+    await guest.getByRole('link', { name: '退出房间' }).click();
+    await guest.getByRole('navigation').getByRole('link', { name: '对局', exact: true }).click();
     const activeRooms = guest.getByRole('region', { name: '我的房间' });
     await expect(activeRooms.getByText('房间验收模块 · 版本 2 · 对局进行中')).toBeVisible();
     await activeRooms.getByRole('link', { name: '返回对局' }).click();
@@ -190,7 +194,7 @@ test('private invite excludes public matching and survives guest-to-account logi
     await expect(page.getByText('管理员', { exact: true })).toBeVisible();
     await expectWithinViewport(friend);
 
-    await page.getByRole('link', { name: '我的对局', exact: true }).click();
+    await page.getByRole('link', { name: '对局', exact: true }).click();
     const guestRooms = page.getByRole('region', { name: '我的房间' });
     await expect(guestRooms.getByText(roomName, { exact: true })).toBeVisible();
     await expect(guestRooms.getByText('房间验收模块 · 版本 2 · 等候开局')).toBeVisible();
@@ -215,7 +219,7 @@ test('private invite excludes public matching and survives guest-to-account logi
     await expect(otherDevice).toHaveURL(invite);
     await otherDevice.getByRole('button', { name: '接受邀请', exact: true }).click();
     await expect(otherDevice).toHaveURL(roomUrl);
-    await otherDevice.getByRole('link', { name: '我的对局', exact: true }).click();
+    await otherDevice.getByRole('link', { name: '对局', exact: true }).click();
     const accountRoom = otherDevice.getByRole('region', { name: '我的房间' }).getByRole('link', { name: '打开房间' });
     await accountRoom.click();
     await expect(otherDevice).toHaveURL(roomUrl);
@@ -333,7 +337,7 @@ test('retries the next room page without losing the rooms already loaded', async
     await route.fulfill({ status: 500, json: { message: '暂时无法读取房间。' } });
   });
 
-  await page.getByRole('link', { name: '我的对局', exact: true }).click();
+  await page.getByRole('link', { name: '对局', exact: true }).click();
   const rooms = page.getByRole('region', { name: '我的房间' });
   const rows = rooms.getByRole('listitem');
   await expect(rows).toHaveCount(20);
@@ -374,7 +378,7 @@ for (const change of ['logout', 'switch account'] as const) {
     expect(login.ok()).toBe(true);
     const original = await login.json() as Session;
     await seedWaitingRooms(original.player!.id, '原身份私密房', 100, 120);
-    await page.goto(`${fixture.origin}/my-matches`);
+    await page.goto(`${fixture.origin}/matches`);
     const rooms = page.getByRole('region', { name: '我的房间' });
     await expect(rooms.getByText(/^原身份私密房 /)).toHaveCount(20);
 
@@ -385,7 +389,7 @@ for (const change of ['logout', 'switch account'] as const) {
       await secondTab.goto(`${fixture.origin}/login`);
       await signIn(secondTab, otherLogin);
       await expect(secondTab.getByRole('heading', { name: '我的账户' })).toBeVisible();
-      await secondTab.getByRole('link', { name: '我的对局', exact: true }).click();
+      await secondTab.getByRole('link', { name: '对局', exact: true }).click();
       await expect(secondTab.getByText('新身份私密房 1')).toBeVisible();
     }
 

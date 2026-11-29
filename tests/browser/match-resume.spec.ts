@@ -54,7 +54,8 @@ test('saves the table, reopens from My Matches and lets original guests return a
     await expect(friend.getByText('请等待原房主重开房间。')).toBeVisible();
     await expect(table(friend)).toHaveCount(0);
     await expect(friend.getByText(mark)).toHaveCount(0);
-    await page.getByRole('link', { name: '我的对局', exact: true }).click();
+    await page.getByRole('link', { name: '退出房间' }).click();
+    await page.getByRole('navigation').getByRole('link', { name: '对局', exact: true }).click();
     const saved = page.getByRole('region', { name: '待续对局' });
     await expect(saved).toContainText('下次接着玩');
     await expect(saved).toContainText('已暂停');

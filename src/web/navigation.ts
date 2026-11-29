@@ -4,7 +4,7 @@ import { canonicalPage } from './routes.ts';
 const changed = 'vanillagame:navigation';
 let publishedHref = location.href;
 let pageRevision = 0;
-const applicationPage = /^\/(?:$|(?:account|my-matches|results|login|register|verify|forgot|reset|console)\/?$|(?:results|rooms)\/[^/]+$|invite(?:\/resume)?$|[^/]+\/(?:lobby(?:\/(?:create|invite))?|room\/[^/]+(?:\/[^/]+)?|game\/[^/]+)$)/;
+const applicationPage = /^\/(?:$|(?:account|matches|my-matches|results|login|register|verify|forgot|reset|console)\/?$|(?:results|rooms)\/[^/]+$|invite(?:\/resume)?$|[^/]+\/(?:lobby(?:\/(?:create|invite))?|room\/[^/]+(?:\/[^/]+)?|game\/[^/]+)$)/;
 
 function normalizeAddress() {
   const url = canonicalPage(new URL(location.href));

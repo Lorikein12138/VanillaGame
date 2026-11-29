@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { hashPassword } from '../../src/server/security.ts';
-import type { MyRoomsPage, Session } from '../../src/shared/platform.ts';
+import type { Session } from '../../src/shared/platform.ts';
 import { fixtureAdmin, fixtureGame, startRoomFixture } from '../fixtures/rooms.ts';
 
 let fixture: Awaited<ReturnType<typeof startRoomFixture>>;
@@ -35,7 +35,6 @@ async function seedOtherAccount() {
 }
 
 async function enterGuest(page: Page) {
-  await page.getByRole('button', { name: '以游客身份进入' }).click();
   await expect(page.getByText(/欢迎回来，游客/)).toBeVisible();
 }
 
@@ -97,7 +96,7 @@ test('two sessions match, prepare, lock seats and exit on administrator disable'
     await guest.goto(`${fixture.origin}/${fixtureGame.id}/lobby`);
     await guest.getByRole('link', { name: '围桌验收' }).click();
     await expect(guest).toHaveURL(roomPath);
-    await guest.getByRole('button', { name: '以游客身份加入' }).click();
+    await guest.getByRole('button', { name: '加入房间', exact: true }).click();
     const ready = guest.getByRole('button', { name: '准备', exact: true });
     await expect(ready).toHaveCSS('min-height', '44px');
     if (isMobile) await ready.tap();
@@ -112,7 +111,7 @@ test('two sessions match, prepare, lock seats and exit on administrator disable'
     await expect(guest).toHaveURL(roomPath.replace('/room/', '/game/'));
     await expect(page).toHaveURL(roomPath.replace('/room/', '/game/'));
     await expect(guest.getByRole('button', { name: '离开房间' })).toHaveCount(0);
-    await guest.getByRole('link', { name: '账户', exact: true }).click();
+    await guest.getByRole('link', { name: '我的对局', exact: true }).click();
     const activeRooms = guest.getByRole('region', { name: '我的房间' });
     await expect(activeRooms.getByText('房间验收模块 · 版本 2 · 对局进行中')).toBeVisible();
     await activeRooms.getByRole('link', { name: '返回对局' }).click();
@@ -180,7 +179,7 @@ test('private invite excludes public matching and survives guest-to-account logi
     await expect(friend.getByRole('heading', { name: `${fixtureGame.name}大厅` })).toBeVisible();
     await expect(friend.getByText(roomName)).toHaveCount(0);
     await friend.goto(invite);
-    await friend.getByRole('button', { name: '以游客身份接受邀请' }).click();
+    await friend.getByRole('button', { name: '接受邀请', exact: true }).click();
     await expect(friend.getByRole('alert')).toHaveText('当前仅允许登录账号加入其他玩家的房间。');
     await friend.getByRole('button', { name: '登录账号' }).click();
     await signIn(friend);
@@ -191,7 +190,7 @@ test('private invite excludes public matching and survives guest-to-account logi
     await expect(page.getByText('管理员', { exact: true })).toBeVisible();
     await expectWithinViewport(friend);
 
-    await page.getByRole('link', { name: '账户', exact: true }).click();
+    await page.getByRole('link', { name: '我的对局', exact: true }).click();
     const guestRooms = page.getByRole('region', { name: '我的房间' });
     await expect(guestRooms.getByText(roomName, { exact: true })).toBeVisible();
     await expect(guestRooms.getByText('房间验收模块 · 版本 2 · 等候开局')).toBeVisible();
@@ -216,7 +215,7 @@ test('private invite excludes public matching and survives guest-to-account logi
     await expect(otherDevice).toHaveURL(invite);
     await otherDevice.getByRole('button', { name: '接受邀请', exact: true }).click();
     await expect(otherDevice).toHaveURL(roomUrl);
-    await otherDevice.getByRole('link', { name: '账户', exact: true }).click();
+    await otherDevice.getByRole('link', { name: '我的对局', exact: true }).click();
     const accountRoom = otherDevice.getByRole('region', { name: '我的房间' }).getByRole('link', { name: '打开房间' });
     await accountRoom.click();
     await expect(otherDevice).toHaveURL(roomUrl);
@@ -334,7 +333,7 @@ test('retries the next room page without losing the rooms already loaded', async
     await route.fulfill({ status: 500, json: { message: '暂时无法读取房间。' } });
   });
 
-  await page.getByRole('link', { name: '账户', exact: true }).click();
+  await page.getByRole('link', { name: '我的对局', exact: true }).click();
   const rooms = page.getByRole('region', { name: '我的房间' });
   const rows = rooms.getByRole('listitem');
   await expect(rows).toHaveCount(20);
@@ -375,7 +374,7 @@ for (const change of ['logout', 'switch account'] as const) {
     expect(login.ok()).toBe(true);
     const original = await login.json() as Session;
     await seedWaitingRooms(original.player!.id, '原身份私密房', 100, 120);
-    await page.goto(`${fixture.origin}/account`);
+    await page.goto(`${fixture.origin}/my-matches`);
     const rooms = page.getByRole('region', { name: '我的房间' });
     await expect(rooms.getByText(/^原身份私密房 /)).toHaveCount(20);
 
@@ -385,26 +384,17 @@ for (const change of ['logout', 'switch account'] as const) {
     if (change === 'switch account') {
       await secondTab.goto(`${fixture.origin}/login`);
       await signIn(secondTab, otherLogin);
+      await expect(secondTab.getByRole('heading', { name: '我的账户' })).toBeVisible();
+      await secondTab.getByRole('link', { name: '我的对局', exact: true }).click();
       await expect(secondTab.getByText('新身份私密房 1')).toBeVisible();
     }
 
-    const nextPage = page.waitForResponse((response) => response.url().includes('/api/me/rooms?cursor='));
-    await rooms.getByRole('button', { name: '加载更多' }).click();
-    const response = await nextPage;
-    expect(response.status()).toBe(change === 'logout' ? 401 : 200);
-    if (change === 'switch account') {
-      const body = await response.json() as MyRoomsPage;
-      expect(body.viewerId).toBe(otherId);
-      expect(body.rooms.map((room) => room.roomName)).toEqual(['新身份私密房 1']);
-    }
-    await expect(rooms.getByRole('alert')).toHaveText('当前会话已变化或失效，请重新加载账户。');
-    await expect(rooms.getByRole('listitem')).toHaveCount(0);
-    await expect(rooms.getByRole('button', { name: '重试' })).toHaveCount(0);
-    await rooms.getByRole('link', { name: '重新加载账户' }).click();
-    if (change === 'logout') await expect(page.getByRole('textbox', { name: '昵称' })).toHaveValue(/^游客 #/);
-    else {
+    await expect(rooms.getByText(/^原身份私密房 /)).toHaveCount(0);
+    if (change === 'logout') {
+      await expect(rooms.getByText('当前没有可返回的房间或进行中的对局。')).toBeVisible();
+      expect((await page.request.get(`${fixture.origin}/api/session`).then((response) => response.json()) as Session).player?.kind).toBe('guest');
+    } else {
       await expect(rooms.getByText('新身份私密房 1')).toBeVisible();
-      await expect(rooms.getByText(/^原身份私密房 /)).toHaveCount(0);
     }
   });
 }

@@ -206,3 +206,12 @@ export interface Results {
   displayName: string;
   results: Result[];
 }
+
+export interface OwnResults extends Results {
+  viewerId: string;
+}
+
+export interface PausedMatchesPage {
+  viewerId: string;
+  matches: PausedMatch[];
+}

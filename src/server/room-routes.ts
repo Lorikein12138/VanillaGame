@@ -137,7 +137,7 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
 
   app.get('/api/me/paused-matches', async (request) => {
     const actor = await auth.requirePlayer(request);
-    return { matches: await rooms.pausedMatches(actor.id) };
+    return { viewerId: actor.id, matches: await rooms.pausedMatches(actor.id) };
   });
 
   app.post('/api/rooms', async (request, reply) => {

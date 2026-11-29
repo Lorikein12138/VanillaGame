@@ -6,9 +6,20 @@ export const privateInviteUrl = (gameId: string, number: string, code: string) =
   `${roomUrl(gameId, number)}/${encodeURIComponent(code)}`;
 export const resultsUrl = (id: string) => `/results/${encodeURIComponent(id)}`;
 
-export function pagePath() {
-  if (location.pathname !== '/') return location.pathname;
-  const query = new URLSearchParams(location.search);
+export function canonicalPage(url: URL) {
+  if (url.pathname === '/') resolveLegacyPage(url);
+  if (url.pathname === '/account') {
+    const destination = url.hash === '#my-rooms-heading' ? '/my-matches' : url.hash === '#results-heading' ? '/results' : null;
+    if (destination) {
+      url.pathname = destination;
+      url.hash = '';
+    }
+  }
+  return url;
+}
+
+function resolveLegacyPage(url: URL) {
+  const query = url.searchParams;
   const view = query.get('view');
   let path: string;
   switch (view) {
@@ -35,12 +46,10 @@ export function pagePath() {
       query.delete('game');
       break;
     default:
-      return '/';
+      return;
   }
   query.delete('view');
-  const search = query.toString();
-  history.replaceState(history.state, '', `${path}${search ? `?${search}` : ''}${location.hash}`);
-  return path;
+  url.pathname = path;
 }
 
 export function pathSegment(value = '') {

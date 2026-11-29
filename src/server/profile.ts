@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import type { Result, Results } from '../shared/platform.ts';
+import type { OwnResults, Result, Results } from '../shared/platform.ts';
 import type { Auth } from './auth.ts';
 import { displayName, HttpError, parse } from './schemas.ts';
 
@@ -50,10 +50,10 @@ export function profileRoutes(app: FastifyInstance, pool: Pool, auth: Auth) {
     return { player: { ...player, displayName: row.display_name, resultsPublic: row.results_public } };
   });
 
-  app.get('/api/me/results', async (request) => {
+  app.get('/api/me/results', async (request): Promise<OwnResults> => {
     const player = await auth.requirePlayer(request);
-    if (player.kind === 'guest') return { displayName: player.displayName, results: [] };
-    return readResults(pool, player.id, player.id);
+    if (player.kind === 'guest') return { viewerId: player.id, displayName: player.displayName, results: [] };
+    return { viewerId: player.id, ...await readResults(pool, player.id, player.id) };
   });
 
   app.get('/api/users/:id/results', async (request) => {

@@ -14,14 +14,16 @@ export function Feedback({ error, notice }: { error?: string; notice?: string })
   </>;
 }
 
-export function Page({ title, intro, children, backHref = '/', backLabel = '主页' }: {
+export function Page({ title, intro, children, backHref = '/', backLabel = '主页', workbench, titleAction }: {
   title: string; intro?: string; children: ReactNode; backHref?: string; backLabel?: string;
+  workbench?: boolean; titleAction?: ReactNode;
 }) {
   useEffect(() => { document.title = `${title} · VanillaGame`; }, [title]);
-  return <div className="page">
-    <a className="back-link" href={backHref}>← 返回{backLabel}</a>
+  return <div className={workbench ? 'page workbench-page' : 'page'}>
+    {!workbench && <a className="back-link" href={backHref}>← 返回{backLabel}</a>}
     <header className="page-heading">
       <h1>{title}</h1>
+      {titleAction}
       {intro && <p>{intro}</p>}
     </header>
     {children}

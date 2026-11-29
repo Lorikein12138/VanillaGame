@@ -6,7 +6,6 @@ import { startRoomFixture } from '../fixtures/rooms.ts';
 
 async function enter(page: Page, lobby: string) {
   await page.goto(`${lobby}/${optionGameId}/lobby`);
-  await page.getByRole('button', { name: '以游客身份进入' }).click();
   await expect(page.getByText(/欢迎回来，游客/)).toBeVisible();
 }
 

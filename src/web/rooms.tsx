@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { limits } from '../shared/platform.ts';
-import type { GameOptionValues, GameSummary, MatchContinuation, Player, ResumeAction, RoomDirectoryEntry, RoomView, RoomVisibility, Session } from '../shared/platform.ts';
-import { AuthPage } from './account.tsx';
+import type { GameOptionValues, GameSummary, MatchContinuation, Player, ResumeAction, RoomDirectoryEntry, RoomView, RoomVisibility } from '../shared/platform.ts';
+import { AuthPage } from './auth-page.tsx';
 import { ApiError, api, errorText, field, useQuery, useTask } from './api.ts';
 import { Dropdown, Feedback, Page, PauseDeadline } from './components.tsx';
 import { GameOptionsEditor, SavedGameOptions } from './game-options.tsx';
 import { MatchPanel, useMatchCommand } from './matches.tsx';
 import { gameCover } from './game-art.ts';
+import { navigate, navigationForCurrentPage } from './navigation.ts';
 import { gameUrl, pathSegment, privateInviteUrl, roomUrl } from './routes.ts';
 
 const visibilityOptions = [
@@ -53,10 +54,11 @@ export function CreateRoomPage({ gameId, player, loading }: { gameId: string; pl
     <div className="panel form-panel">
       <Feedback error={directory.error || task.error} />
       {loading || (!directory.data && !directory.error) ? <p role="status">正在读取游戏…</p>
-        : !player ? <p>请先登录或从大厅开启游客会话。</p>
+        : !player ? <p>正在等待可用的会话。</p>
         : game ? <RoomSettings game={game} busy={task.busy} onSave={(input) => void task.run(async () => {
+          const continueHere = navigationForCurrentPage();
           const room = await api<RoomView>('/rooms', 'POST', { gameId, ...input });
-          location.replace(roomUrl(room.game.id, room.number));
+          continueHere(roomUrl(room.game.id, room.number), { replace: true });
         })} /> : directory.data && <Feedback error="此游戏目前未开放。" />}
     </div>
   </Page>;
@@ -115,19 +117,19 @@ export function InvitePage({ player, loading, onPlayer, returning = false, gameI
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
+    const continueHere = navigationForCurrentPage();
     void task.run(async () => {
       const target = inviteCode === undefined ? inviteTarget(code, gameId, field(fields, 'number').trim())
         : gameId && roomNumber && roomNumberPattern.test(roomNumber) && shortInvite.test(inviteCode)
           ? { gameId, number: roomNumber, code: inviteCode } : undefined;
       if (!target) throw new Error('请输入有效的房间号、邀请码或邀请链接。');
       if (target.gameId && target.number && !target.code) {
-        location.replace(roomUrl(target.gameId, target.number));
+        continueHere(roomUrl(target.gameId, target.number), { replace: true });
         return;
       }
-      if (returning && !player) throw new Error('请登录开局时使用的账号，或使用保留原游客会话的浏览器。');
-      if (!player) onPlayer((await api<Session>('/auth/guest', 'POST', {})).player);
+      if (!player) throw new Error('请在会话可用后再接受邀请。');
       const room = await api<RoomView>('/rooms/join-invite', 'POST', target);
-      location.replace(roomUrl(room.game.id, room.number, room.status === 'started'));
+      continueHere(roomUrl(room.game.id, room.number, room.status === 'started'), { replace: true });
     });
   }
 
@@ -145,8 +147,8 @@ export function InvitePage({ player, loading, onPlayer, returning = false, gameI
               value={code} onChange={(event) => setCode(event.target.value)} />
           </label>
           <div className="room-actions">
-            {(!returning || player) && <button className="primary" type="submit">
-              {returning ? '返回原座' : player ? '接受邀请' : '以游客身份接受邀请'}
+            {player && <button className="primary" type="submit">
+              {returning ? '返回原座' : '接受邀请'}
             </button>}
             {(returning || roomNumber || player?.kind !== 'account') && <button className="soft-button" type="button" onClick={() => setLoggingIn(true)}>
               {player?.kind === 'account' ? '切换账号' : '登录账号'}
@@ -176,8 +178,10 @@ function ResolvedRoomAddress({ gameId, number, player, onPlayer, renderLobby }: 
   const query = useQuery<RoomDirectoryEntry>(`/room-directory/${encodeURIComponent(gameId)}/${encodeURIComponent(number)}`);
   const task = useTask();
   const [loggingIn, setLoggingIn] = useState(false);
+  const [joinedRoomId, setJoinedRoomId] = useState<string>();
   const entry = query.data;
-  if (entry?.kind === 'member' && player) return <RoomPage id={entry.roomId} player={player} renderLobby={renderLobby} />;
+  const roomId = joinedRoomId ?? (entry?.kind === 'member' ? entry.roomId : undefined);
+  if (roomId && player) return <RoomPage id={roomId} player={player} renderLobby={renderLobby} />;
   if (loggingIn) return <AuthPage view="login" onCancel={() => setLoggingIn(false)} onLogin={(next) => {
     setLoggingIn(false);
     onPlayer(next);
@@ -190,12 +194,11 @@ function ResolvedRoomAddress({ gameId, number, player, onPlayer, renderLobby }: 
       {!entry && !query.error && <p role="status">正在读取房间…</p>}
       {room && <>
         <p className="description">公开房间 · {room.occupied} / {room.capacity} 人</p>
-        <button className="primary" type="button" disabled={task.busy || room.occupied >= room.capacity}
+        <button className="primary" type="button" disabled={!player || task.busy || room.occupied >= room.capacity}
           onClick={() => void task.run(async () => {
-            if (!player) await api<Session>('/auth/guest', 'POST', {});
             const joined = await api<RoomView>(`/rooms/${room.id}/join`, 'POST', {});
-            location.replace(roomUrl(joined.game.id, joined.number));
-          })}>{room.occupied >= room.capacity ? '房间已满' : player ? '加入房间' : '以游客身份加入'}</button>
+            setJoinedRoomId(joined.id);
+          })}>{room.occupied >= room.capacity ? '房间已满' : '加入房间'}</button>
       </>}
       {(room || query.error) && <div className="form-links">
         <button className="text-button" type="button" onClick={() => setLoggingIn(true)}>{player?.kind === 'account' ? '切换账号' : '登录账号'}</button>
@@ -448,7 +451,7 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
   useEffect(() => { document.title = `${title} · VanillaGame`; }, [title]);
   useEffect(() => {
     if (canonicalRoomPath && location.pathname !== canonicalRoomPath) {
-      history.replaceState(history.state, '', `${canonicalRoomPath}${location.search}${location.hash}`);
+      navigate(`${canonicalRoomPath}${location.search}${location.hash}`, { replace: true, preserveView: true });
     }
   }, [canonicalRoomPath]);
 
@@ -472,8 +475,9 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
 
   function run(action: string, input: object = {}) {
     void task.run(async () => {
+      const continueHere = navigationForCurrentPage();
       const result = await roomAction<RoomView | { code: string } | { left: true }>({ action, ...input });
-      if ('left' in result) location.replace(backHref);
+      if ('left' in result) continueHere(backHref, { replace: true });
       else if ('code' in result) setInviteCode(result.code);
       else {
         if (room && room.visibility !== result.visibility) setInviteCode('');

@@ -84,7 +84,7 @@ export async function createApp({
     const index = await readFile(new URL('index.html', webRoot), 'utf8');
     await app.register(staticFiles, { root: fileURLToPath(new URL('assets/', webRoot)), prefix: '/assets/', immutable: true, maxAge: '1y' });
     const pages = ['/', '/:gameId/lobby', '/:gameId/lobby/create', '/:gameId/lobby/invite', '/:gameId/room/:number',
-      '/:gameId/room/:number/:code', '/:gameId/game/:number', '/rooms/:id', '/invite', '/invite/resume', '/account',
+      '/:gameId/room/:number/:code', '/:gameId/game/:number', '/rooms/:id', '/invite', '/invite/resume', '/account', '/my-matches', '/results',
       '/login', '/register', '/forgot', '/verify', '/reset', '/results/:playerId', '/console'];
     for (const path of pages) {
       app.get<{ Params: { gameId?: string; code?: string } }>(path, async (request, reply) => {

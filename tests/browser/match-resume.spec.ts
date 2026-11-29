@@ -4,14 +4,13 @@ import { fixtureGame, startRoomFixture } from '../fixtures/rooms.ts';
 
 async function enter(page: Page, origin: string) {
   await page.goto(`${origin}/${fixtureGame.id}/lobby`);
-  await page.getByRole('button', { name: '以游客身份进入' }).click();
   await expect(page.getByText(/欢迎回来，游客/)).toBeVisible();
 }
 
 const table = (page: Page) => page.getByRole('region', { name: '对局', exact: true });
 const count = (page: Page) => table(page).getByRole('button', { name: '推进验收计数' });
 
-test('saves the table, reopens from the account and lets original guests return after play resumes', async ({ page, browser, isMobile }) => {
+test('saves the table, reopens from My Matches and lets original guests return after play resumes', async ({ page, browser, isMobile }) => {
   test.setTimeout(35_000);
   const fixture = await startRoomFixture(true);
   const options = { viewport: page.viewportSize()!, isMobile, hasTouch: isMobile };
@@ -55,7 +54,7 @@ test('saves the table, reopens from the account and lets original guests return 
     await expect(friend.getByText('请等待原房主重开房间。')).toBeVisible();
     await expect(table(friend)).toHaveCount(0);
     await expect(friend.getByText(mark)).toHaveCount(0);
-    await page.getByRole('link', { name: '账户', exact: true }).click();
+    await page.getByRole('link', { name: '我的对局', exact: true }).click();
     const saved = page.getByRole('region', { name: '待续对局' });
     await expect(saved).toContainText('下次接着玩');
     await expect(saved).toContainText('已暂停');

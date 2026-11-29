@@ -3,7 +3,10 @@ import { setTimeout } from 'node:timers/promises';
 import pg from 'pg';
 import type { Pool, PoolClient } from 'pg';
 
-const migrations = ['001_foundation.sql', '002_rooms.sql', '003_matches.sql', '004_match_resume.sql', '005_game_options.sql'];
+const migrations = [
+  '001_foundation.sql', '002_rooms.sql', '003_matches.sql', '004_match_resume.sql',
+  '005_game_options.sql', '006_room_member_lookup.sql',
+];
 const temporaryConnectionErrors = new Set([
   'ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'ETIMEDOUT', 'EAI_AGAIN',
   '57P01', '57P03', '53300',

@@ -4,11 +4,9 @@ import { limits } from '../shared/platform.ts';
 import type { GameOptionValues, GameSummary, MatchContinuation, Player, ResumeAction, RoomView, RoomVisibility, Session } from '../shared/platform.ts';
 import { AuthPage } from './account.tsx';
 import { ApiError, api, errorText, field, useQuery, useTask } from './api.ts';
-import { Dropdown, Feedback, Page, PauseDeadline } from './components.tsx';
+import { Dropdown, Feedback, Page, PauseDeadline, roomUrl } from './components.tsx';
 import { GameOptionsEditor, SavedGameOptions } from './game-options.tsx';
 import { MatchPanel, useMatchCommand } from './matches.tsx';
-
-export const roomUrl = (id: string) => `/?view=room&id=${encodeURIComponent(id)}`;
 
 const visibilityOptions = [
   { value: 'public', label: '公开' },

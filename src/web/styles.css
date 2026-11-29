@@ -83,6 +83,7 @@ h2 { font-size: clamp(1.3rem, 3vw, 1.62rem); font-weight: 700; letter-spacing: -
 .game-list li, .results-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; padding-block: 10px; }
 .game-list li + li, .results-list li + li { border-top: 1px solid var(--line); }
 .game-list strong, .results-list strong { overflow-wrap: anywhere; }
+.my-rooms li > div { min-width: 0; overflow-wrap: anywhere; }
 .game-list span, .results-list li > span { color: var(--secondary); white-space: nowrap; }
 .results-list time { display: block; color: var(--secondary); font-size: .85rem; }
 

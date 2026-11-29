@@ -62,6 +62,21 @@ export interface PublicRoom {
   occupied: number;
 }
 
+export interface MyRoom {
+  roomId: string;
+  roomName: string;
+  gameName: string;
+  gameVersion: string;
+  status: 'waiting' | 'active';
+  availability: 'available' | 'disabled' | 'version-unavailable';
+}
+
+export interface MyRoomsPage {
+  viewerId: string;
+  rooms: MyRoom[];
+  nextCursor: string | null;
+}
+
 export interface RoomMember {
   id: string;
   name: string;

@@ -94,6 +94,12 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
 
   app.get('/api/rooms', async () => ({ rooms: await rooms.list() }));
 
+  app.get('/api/me/rooms', async (request) => {
+    const actor = await auth.requirePlayer(request);
+    const { cursor } = parse(z.strictObject({ cursor: roomId.optional() }), request.query);
+    return rooms.myRooms(actor.id, cursor ?? null);
+  });
+
   app.get('/api/me/paused-matches', async (request) => {
     const actor = await auth.requirePlayer(request);
     return { matches: await rooms.pausedMatches(actor.id) };

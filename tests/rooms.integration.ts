@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import type { RoomView } from '../src/shared/platform.ts';
+import type { MyRoom, MyRoomsPage, RoomView } from '../src/shared/platform.ts';
 import { digestToken, newToken } from '../src/server/security.ts';
 import { client, expectError } from './fixtures/room-client.ts';
-import { fixtureAdmin, fixtureGame, olderFixtureGame, startRoomFixture } from './fixtures/rooms.ts';
+import { fixtureAdmin, fixtureGame, olderFixtureGame, roomFixtureModules, startRoomFixture } from './fixtures/rooms.ts';
 
 test('room lifecycle and stream against real PostgreSQL and HTTP', { timeout: 25_000 }, async (t) => {
   const { origin, pool, close } = await startRoomFixture();
@@ -133,4 +133,87 @@ test('room lifecycle and stream against real PostgreSQL and HTTP', { timeout: 25
   const restored = await (await owner.request(`/rooms/${room.id}`)).json() as RoomView;
   assert.equal(restored.generation, room.generation + 1);
   assert.deepEqual(restored.members, started.members);
+});
+
+test('the private room list follows seats, exact game availability and stable keyset pages', { timeout: 25_000 }, async (t) => {
+  const fixture = await startRoomFixture();
+  t.after(fixture.close);
+  const { origin } = fixture;
+  const admin = client(origin);
+  const owner = client(origin);
+  const visitor = client(origin);
+  const stranger = client(origin);
+  const list = async (actor: typeof owner, cursor?: string) => {
+    const response = await actor.request(`/me/rooms${cursor ? `?cursor=${cursor}` : ''}`);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    return await response.json() as MyRoomsPage;
+  };
+  const entry = (room: RoomView, availability: MyRoom['availability'] = 'available', gameName = fixtureGame.name): MyRoom => ({
+    roomId: room.id, roomName: room.name, gameName, gameVersion: fixtureGame.version, status: 'waiting', availability,
+  });
+  const create = async (visibility: 'public' | 'private', name: string) => {
+    const response = await owner.request('/rooms', 'POST', { gameId: fixtureGame.id, capacity: 2, visibility, name });
+    assert.equal(response.status, 201);
+    return await response.json() as RoomView;
+  };
+  const toggle = async (enabled: boolean) =>
+    assert.equal((await admin.request(`/admin/games/${fixtureGame.id}`, 'PATCH', { enabled })).status, 200);
+
+  await expectError(stranger.request('/me/rooms'), 401, 'SESSION_REQUIRED');
+  const adminLogin = await admin.request('/auth/login', 'POST', fixtureAdmin);
+  assert.equal(adminLogin.status, 200);
+  const { player: adminPlayer } = await adminLogin.json();
+  const ownerPlayer = await owner.guest();
+  const visitorPlayer = await visitor.guest();
+  const strangerPlayer = await stranger.guest();
+  await toggle(true);
+  const privateRoom = await create('private', '满员私密房');
+  const publicRoom = await create('public', '公开等待房');
+  const { code } = await (await owner.action(privateRoom, { action: 'invite' })).json();
+  assert.equal((await visitor.request('/rooms/join-invite', 'POST', { code })).status, 200);
+  assert.deepEqual(await list(visitor), { viewerId: visitorPlayer.id, rooms: [entry(privateRoom)], nextCursor: null });
+  assert.deepEqual((await list(owner)).rooms.sort((a, b) => a.roomId.localeCompare(b.roomId)),
+    [entry(privateRoom), entry(publicRoom)].sort((a, b) => a.roomId.localeCompare(b.roomId)));
+  assert.deepEqual(await list(admin), { viewerId: adminPlayer.id, rooms: [], nextCursor: null });
+  assert.deepEqual(await list(stranger), { viewerId: strangerPlayer.id, rooms: [], nextCursor: null });
+  assert.deepEqual((await (await stranger.request('/rooms')).json()).rooms.map((room: { id: string }) => room.id), [publicRoom.id]);
+  assert.equal((await owner.room(publicRoom)).status, 200);
+
+  await toggle(false);
+  assert.deepEqual(await list(visitor), { viewerId: visitorPlayer.id, rooms: [entry(privateRoom, 'disabled')], nextCursor: null });
+  await expectError(visitor.room(privateRoom), 409, 'GAME_DISABLED');
+  await toggle(true);
+  await fixture.restart([{ ...roomFixtureModules[0], summary: { ...olderFixtureGame, default: true } }]);
+  assert.deepEqual(await list(visitor), { viewerId: visitorPlayer.id, rooms: [entry(privateRoom, 'version-unavailable', fixtureGame.id)], nextCursor: null });
+  await expectError(visitor.room(privateRoom), 409, 'GAME_VERSION_UNAVAILABLE');
+  await fixture.restart();
+  assert.deepEqual(await list(visitor), { viewerId: visitorPlayer.id, rooms: [entry(privateRoom)], nextCursor: null });
+  assert.equal((await owner.action(privateRoom, { action: 'remove', playerId: visitorPlayer.id })).status, 200);
+  assert.deepEqual(await list(visitor), { viewerId: visitorPlayer.id, rooms: [], nextCursor: null });
+  assert.equal((await owner.action(privateRoom, { action: 'leave' })).status, 200);
+  assert.deepEqual(await list(owner), { viewerId: ownerPlayer.id, rooms: [entry(publicRoom)], nextCursor: null });
+
+  const ids = [publicRoom.id];
+  for (let i = 0; i < 43; i++) ids.push((await create('private', `分页房 ${i}`)).id);
+  ids.sort().reverse();
+  const first = await list(owner);
+  assert.equal(first.viewerId, ownerPlayer.id);
+  assert.deepEqual(first.rooms.map((room) => room.roomId), ids.slice(0, 20));
+  assert.equal(first.nextCursor, ids[19]);
+  for (const id of ids.slice(19, 21)) {
+    assert.equal((await owner.request(`/rooms/${id}/actions`, 'POST', { action: 'leave' })).status, 200);
+  }
+  const second = await list(owner, first.nextCursor!);
+  assert.equal(second.viewerId, ownerPlayer.id);
+  assert.deepEqual(second.rooms.map((room) => room.roomId), ids.slice(21, 41));
+  assert.equal(second.nextCursor, ids[40]);
+  const third = await list(owner, second.nextCursor!);
+  assert.deepEqual(third.rooms.map((room) => room.roomId), ids.slice(41));
+  assert.equal(third.nextCursor, null);
+  for (const query of ['cursor=', 'cursor=malformed', `cursor=${'1'.repeat(100)}`, `cursor=${ids[0]}&cursor=${ids[1]}`]) {
+    await expectError(owner.request(`/me/rooms?${query}`), 400, 'INVALID_INPUT');
+  }
+  await fixture.pool.query("UPDATE sessions SET expires_at = now() WHERE principal_id = $1", [ownerPlayer.id]);
+  await expectError(owner.request('/me/rooms'), 401, 'SESSION_REQUIRED');
 });

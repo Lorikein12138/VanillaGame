@@ -47,7 +47,11 @@ test('lobby, real guest session and responsive account', async ({ page, browser,
 });
 
 test('auth pages share the theme and display live form errors', async ({ page }) => {
-  await page.goto('/?view=login');
+  const roomListRequests: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/me/rooms') roomListRequests.push(request.url());
+  });
+  await page.goto('/?view=account');
   await expect(page.getByRole('heading', { name: '登录账号' })).toHaveCSS('font-family', /Georgia/);
   const email = page.getByRole('textbox', { name: '邮箱' });
   await expect(email).toHaveCSS('background-color', 'rgb(255, 254, 249)');
@@ -65,6 +69,7 @@ test('auth pages share the theme and display live form errors', async ({ page })
   await expect(page.getByRole('alert')).toHaveText('链接缺少验证凭证，请重新申请。');
   await page.goto('/?view=reset#token=fixture');
   await expect(page.getByLabel('新密码')).toBeVisible();
+  expect(roomListRequests).toEqual([]);
   await expectWithinViewport(page);
 });
 

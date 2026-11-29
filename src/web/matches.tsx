@@ -1,26 +1,40 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentType } from 'react';
+import { createPortal } from 'react-dom';
 import type { GameView, JsonValue, MatchDecision, RoomView } from '../shared/platform.ts';
 import { riskGame } from '../shared/risk-300.ts';
 import { ApiError, api, useTask } from './api.ts';
 import { CardActions, CardPlay } from './card-play.tsx';
-import { Feedback } from './components.tsx';
+import { Feedback, focusSection } from './components.tsx';
 import { outcomeLabels, rememberResult } from './results.ts';
-import { RiskPanel } from './risk-300.tsx';
+import { RiskPanel, RiskRound, RiskScores } from './risk-300.tsx';
 
 export interface GamePanelProps {
   view: GameView;
   revision: number;
   submit(move: JsonValue): void;
   busy: boolean;
-  members: RoomView['members'];
-  viewerId: string;
+  room: RoomView;
   decision?: MatchDecision;
 }
 
-const gamePanels: readonly { gameId: string; version: string; panel: ComponentType<GamePanelProps> }[] = [
-  { gameId: riskGame.id, version: riskGame.version, panel: RiskPanel },
+const gamePanels: readonly {
+  gameId: string;
+  version: string;
+  panel: ComponentType<GamePanelProps>;
+  round: ComponentType<GamePanelProps>;
+  scores: ComponentType<GamePanelProps>;
+}[] = [
+  { gameId: riskGame.id, version: riskGame.version, panel: RiskPanel, round: RiskRound, scores: RiskScores },
 ];
+
+function gamePanelFor(game: RoomView['game']) {
+  return gamePanels.find(({ gameId, version }) => gameId === game.id && version === game.version);
+}
+
+export function hasGameInformation(room: RoomView) {
+  return !!room.match && !!gamePanelFor(room.game);
+}
 
 function DefaultGamePanel({ view, revision, submit, busy }: GamePanelProps) {
   return <>
@@ -100,10 +114,12 @@ export function useMatchCommand<Command extends VersionedCommand, Response>(
   };
 }
 
-export function MatchPanel({ room, match, update }: {
+export function MatchPanel({ room, match, update, roundTarget, scoresTarget }: {
   room: RoomView;
   match: NonNullable<RoomView['match']>;
   update(snapshot: RoomView): void;
+  roundTarget: HTMLElement | null;
+  scoresTarget: HTMLElement | null;
 }) {
   const task = useMatchCommand<PendingMove, RoomView>(room, update, update);
   const result = match.status === 'finished' ? match.result : undefined;
@@ -117,14 +133,30 @@ export function MatchPanel({ room, match, update }: {
     if (match.status === 'active') task.submit({ action: 'move', move });
   }
 
-  const GamePanel = gamePanels.find(({ gameId, version }) => gameId === room.game.id && version === room.game.version)?.panel ?? DefaultGamePanel;
-  return <section className="panel listing match-panel" aria-labelledby="match-heading">
-    <h2 id="match-heading">对局</h2>
-    <Feedback error={task.error} />
-    <GamePanel view={match.view} revision={room.revision} members={room.members} viewerId={room.viewerId}
-      decision={match.status === 'active' ? match.decision : undefined}
-      submit={submit} busy={task.busy || !!task.pending || match.status === 'finished'} />
-    {task.pending && !task.busy && <button className="soft-button" type="button" onClick={task.retry}>重试操作</button>}
-    {result && <p role="status">本局{outcomeLabels[result.outcome]}</p>}
-  </section>;
+  const presentation = gamePanelFor(room.game);
+  const GamePanel = presentation?.panel ?? DefaultGamePanel;
+  const props = {
+    view: match.view, revision: room.revision, room, decision: match.status === 'active' ? match.decision : undefined,
+    submit, busy: task.busy || !!task.pending || match.status === 'finished',
+  };
+  return <>
+    <div className="room-table">
+      <section className={presentation ? 'match-panel game-match-panel' : 'panel listing match-panel'}
+        id="game-table" tabIndex={-1} aria-labelledby="match-heading">
+        <header className="match-heading">
+          <h2 id="match-heading">对局</h2>
+          <button className="soft-button match-information-link" type="button" onClick={() => focusSection('room-information')}>房间信息</button>
+        </header>
+        <Feedback error={task.error} />
+        <GamePanel {...props} />
+        {task.pending && !task.busy && <button className="soft-button" type="button" onClick={task.retry}>重试操作</button>}
+        {result && !presentation && <p role="status">本局{outcomeLabels[result.outcome]}</p>}
+      </section>
+    </div>
+    {presentation && roundTarget && createPortal(<>
+      <presentation.round {...props} />
+      {result && <p className="match-result" role="status">本局{outcomeLabels[result.outcome]}</p>}
+    </>, roundTarget)}
+    {presentation && scoresTarget && createPortal(<presentation.scores {...props} />, scoresTarget)}
+  </>;
 }

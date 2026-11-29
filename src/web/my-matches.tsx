@@ -48,7 +48,7 @@ function MyRoomsPanel({ viewerId }: { viewerId: string }) {
       <Feedback error={error} />
       {!data && request && !sessionChanged && <p role="status">正在读取我的房间…</p>}
       {sessionChanged && <>
-        <Feedback error="当前会话已变化或失效，请重新进入我的对局。" />
+        <Feedback error="当前会话已变化或失效，请重新打开对局页面。" />
         <a className="soft-button" href="/">返回主页</a>
       </>}
       {data?.rooms.length === 0 && <p className="list-empty">当前没有可返回的房间或进行中的对局。</p>}
@@ -71,7 +71,7 @@ function MyRoomsPanel({ viewerId }: { viewerId: string }) {
 }
 
 export function MyMatchesPage({ player }: { player: { id: string } }) {
-  return <Page title="我的对局" workbench>
+  return <Page title="对局" workbench>
     <div className="my-matches-layout">
       <MyRoomsPanel viewerId={player.id} />
       <PausedMatchesPanel viewerId={player.id} />
@@ -83,7 +83,7 @@ function PausedMatchesPanel({ viewerId }: { viewerId: string }) {
   const query = useQuery<PausedMatchesPage>('/me/paused-matches');
   const changed = query.data && query.data.viewerId !== viewerId;
   const data = changed ? undefined : query.data;
-  const error = changed ? '当前会话已变化，请重新进入我的对局。' : query.error;
+  const error = changed ? '当前会话已变化，请重新打开对局页面。' : query.error;
   return <section aria-labelledby="paused-matches-heading">
     <h2 id="paused-matches-heading">待续对局</h2>
     <div className="matches-list">

@@ -1,120 +1,119 @@
-.lobby-cover {
-  display: block;
-  width: min(100%, 28rem);
-  aspect-ratio: 2 / 1;
-  object-fit: cover;
-  border-radius: var(--control-radius);
-}
-
 .add-bot { margin-block: 10px; }
+
 .risk-table {
   --risk-paper: #f9efd8;
-  --risk-ink: #191f18;
-  --risk-line: #dcca9673;
-  --risk-light: #ffe29c;
+  --risk-line: #ccb880;
+  display: grid;
+  gap: clamp(8px, 1.4vw, 16px);
   min-width: 0;
-  padding: clamp(12px, 2.2vw, 30px);
-  background: #26382d url('./assets/risk-300/table.webp') center / cover;
-  color: var(--risk-paper);
-  border: 1px solid #465440;
-  border-radius: var(--control-radius);
 }
-
-.risk-table :focus-visible { outline: 2px solid var(--risk-light); outline-offset: 3px; }
-.risk-heading, .risk-seats li > header {
-  display: flex;
+.risk-mobile-turn {
+  display: none;
+  align-items: center;
   justify-content: space-between;
-  align-items: baseline;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
 }
-.risk-heading { align-items: center; padding-bottom: 14px; border-bottom: 1px solid var(--risk-line); }
-.risk-heading h3 { margin: 0; font: 700 clamp(1.25rem, 3vw, 1.9rem)/1.12 var(--title); }
-.risk-heading :is(span, .risk-clock) { font-size: .84rem; }
-.risk-clock { display: grid; justify-items: end; gap: 4px; font-variant-numeric: tabular-nums; }
-.risk-clock progress { appearance: none; inline-size: clamp(64px, 13vw, 136px); block-size: 5px; background: #202c22; border: 0; border-radius: 6px; }
-.risk-clock progress::-webkit-progress-bar { border-radius: 6px; background: #202c22; }
-.risk-clock progress::-webkit-progress-value { border-radius: 6px; background: #f0c573; }
-.risk-clock progress::-moz-progress-bar { border-radius: 6px; background: #f0c573; }
-.risk-clock[data-urgent='true'] { color: #ffd5c7; }
-.risk-clock[data-urgent='true'] progress::-webkit-progress-value { background: #ed9b80; }
-.risk-clock[data-urgent='true'] progress::-moz-progress-bar { background: #ed9b80; }
+.risk-mobile-turn > div:first-child { display: grid; min-width: 0; }
+.risk-mobile-turn > div > span { color: var(--secondary); font-size: .8rem; }
+.risk-mobile-turn strong { overflow-wrap: anywhere; }
+.risk-round { display: grid; gap: 7px; padding-block: 13px; border-bottom: 1px solid var(--line); }
+.risk-round-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 10px; }
+.risk-round-heading h2 { font-size: 1.15rem; }
+.risk-round p { color: var(--secondary); font-size: .87rem; }
+.risk-round p:empty { display: none; }
+.risk-clock { display: grid; flex: 0 0 auto; gap: 2px; color: var(--secondary); text-align: end; font-size: .83rem; font-variant-numeric: tabular-nums; }
+.risk-clock progress { appearance: none; inline-size: 64px; block-size: 5px; background: var(--tint); border: 0; border-radius: 6px; }
+.risk-clock progress::-webkit-progress-bar { background: var(--tint); border-radius: 6px; }
+.risk-clock progress::-webkit-progress-value { background: var(--action); border-radius: 6px; }
+.risk-clock progress::-moz-progress-bar { background: var(--action); border-radius: 6px; }
+.risk-clock[data-urgent='true'] { color: var(--error); }
 
 .risk-board {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: clamp(12px, 3vw, 30px);
-  padding: clamp(14px, 3vw, 26px) 0;
+  position: relative;
+  aspect-ratio: 16 / 9;
+  container-type: inline-size;
+  background: #13281b;
+  border-radius: var(--control-radius);
+}
+.risk-felt {
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+  border-radius: inherit;
 }
 .risk-piles {
-  --risk-large-card: clamp(45px, 7.6vw, 92px);
+  --risk-large-card: clamp(52px, 18cqi, 118px);
+  position: absolute;
+  inset: 0;
   display: flex;
-  gap: 8px;
-  align-items: start;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 3cqi, 28px);
 }
 .risk-deck, .risk-face-up {
   position: relative;
-  inline-size: var(--risk-large-card);
-  aspect-ratio: 2 / 3;
   display: grid;
   align-items: end;
   justify-items: center;
-  border-radius: 6px;
-  border: 1px solid var(--risk-line);
+  inline-size: var(--risk-large-card);
+  aspect-ratio: 2 / 3;
   overflow: hidden;
-  background: #202d24;
+  border: 1px solid var(--risk-line);
+  border-radius: 7px;
+  background: #243326;
   color: var(--risk-paper);
 }
-.risk-deck { padding: 0; box-shadow: 0 3px #a59a71, 0 5px #363722; }
+.risk-deck { padding: 0; box-shadow: 0 3px #a59a71, 0 6px #363722; }
 .risk-deck img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .risk-deck strong {
   position: relative;
   width: 100%;
-  padding: 1px 2px;
-  color: #fff7dc;
-  background: #232719;
-  font-size: .71rem;
+  padding: 3px 2px;
+  background: #233327;
+  color: var(--risk-paper);
+  font-size: clamp(.68rem, 2.8cqi, .95rem);
   text-align: center;
 }
-button.risk-deck { outline: 1px solid #e8c374; outline-offset: 2px; cursor: pointer; }
-button.risk-deck:not(:disabled):hover { filter: brightness(1.2); }
-.risk-empty-card { align-self: center; font-size: .72rem; }
-.risk-turn { display: grid; justify-items: start; gap: 6px; }
-.risk-turn > strong { font: 700 clamp(1rem, 2vw, 1.4rem)/1.2 var(--title); }
-.risk-turn p { margin: 0; color: #e7dfc6; font-size: .82rem; }
-.risk-turn .primary { width: min(100%, 11rem); margin-top: 2px; }
+button.risk-deck { outline: 1px solid #f9db85; outline-offset: 2px; }
+button.risk-deck:focus-visible { outline: 3px solid #f9db85; outline-offset: 3px; }
+button.risk-deck:not(:disabled):hover { filter: brightness(1.18); }
+.risk-empty-card { align-self: center; font-size: clamp(.7rem, 3cqi, .94rem); }
+.risk-actions { display: flex; min-width: 0; flex-wrap: wrap; gap: 7px; }
+.risk-actions button { overflow-wrap: anywhere; text-align: start; }
 
-.risk-seats {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.risk-hand-seat {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-  gap: 8px;
-}
-.risk-seats li {
-  display: grid;
-  align-content: start;
   gap: 6px;
   min-width: 0;
-  padding: 9px;
-  border: 1px solid var(--risk-line);
-  border-radius: 7px;
-  background: #1c2a22ed;
+  align-content: start;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: var(--white);
 }
-.risk-seats li[data-current='true'] { border: 2px solid #f5c879; padding: 8px; }
-.risk-seats li[data-target='true'] { border-color: #f5dba5; }
-.risk-seat-label { overflow-wrap: anywhere; font-weight: 700; font-size: .88rem; }
-.risk-seat-score { white-space: nowrap; font-size: .72rem; color: #dfd3b2; }
-.risk-seat-score b { color: #fff3cd; font: 700 1rem/1 var(--title); }
-.risk-seat-state { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; color: #e0d6b9; font-size: .72rem; }
-.risk-tag { color: #f7e3ae; background: #4a4530; border-radius: 4px; padding: 1px 4px; }
-.risk-hand { display: flex; align-items: start; flex-wrap: wrap; gap: 3px; min-height: 34px; }
-.risk-hand-empty { font-size: .72rem; opacity: .9; }
+.risk-table > .risk-hand-seat { padding: 12px; background: var(--paper); }
+.risk-other-hands { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 182px), 1fr)); gap: 8px; min-width: 0; }
+.risk-hand-seat > header { display: flex; justify-content: space-between; align-items: baseline; gap: 5px 10px; }
+.risk-hand-seat h3 { min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: .9rem; }
+.risk-hand-seat > header > span, .risk-hand-empty { color: var(--secondary); font-size: .8rem; }
+.risk-hand-seat > header > span { white-space: nowrap; }
+.risk-hand {
+  display: flex;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 2px 2px 5px;
+}
+.risk-hand:focus-visible { outline-offset: 0; }
 .risk-card {
   position: relative;
   display: block;
-  width: clamp(29px, 5.1vw, 48px);
+  inline-size: clamp(38px, 8vw, 48px);
+  flex: 0 0 auto;
   aspect-ratio: 2 / 3;
   overflow: hidden;
   background: var(--risk-paper);
@@ -124,24 +123,45 @@ button.risk-deck:not(:disabled):hover { filter: brightness(1.2); }
 .risk-card-large { width: 100%; height: 100%; border: 0; border-radius: 0; }
 .risk-card img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .risk-card strong {
-  position: absolute; inset: 0 auto auto 0;
+  position: absolute;
+  inset: 0 auto auto 0;
   min-width: 18px;
   padding: 1px 3px 2px;
   background: #fff3d9;
-  color: var(--risk-ink);
+  color: #191f18;
   border-bottom-right-radius: 4px;
-  font: 700 .68rem/1.1 var(--title);
+  font: 700 .72rem/1.15 var(--title);
   text-align: center;
   white-space: nowrap;
 }
-.risk-card[data-special='true']:not(.risk-card-large) strong { font-size: .6rem; }
-.risk-card-large strong { font-size: .86rem; }
-.risk-seats button { justify-self: stretch; width: 100%; margin-top: 2px; }
-.risk-rules { margin-top: 13px; padding-top: 4px; border-top: 1px solid var(--risk-line); font-size: .83rem; }
-.risk-rules summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 700; }
-.risk-rules p { margin: .4em 0; }
+.risk-card[data-special='true']:not(.risk-card-large) strong { font-size: .62rem; }
+.risk-card-large strong { font-size: .9rem; }
 
-@media (max-width: 500px) {
-  .risk-seats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .risk-seats li > header { align-items: start; gap: 4px; flex-direction: column; }
+.risk-scores { min-width: 0; list-style: none; padding: 0; margin: 0; }
+.risk-scores > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding-block: 7px;
+  border-top: 1px solid var(--line);
+}
+.risk-scores .seat-number { min-width: 30px; min-height: 30px; font-size: .83rem; }
+.risk-scores [data-current='true'] .seat-number { background: var(--action); border-color: var(--action); color: var(--action-bright); }
+.risk-scores strong { display: block; overflow-wrap: anywhere; font-size: .87rem; }
+.risk-scores p { color: var(--secondary); font-size: .77rem; }
+.risk-seat-score { white-space: nowrap; color: var(--secondary); font-variant-numeric: tabular-nums; font-size: .77rem; }
+.risk-seat-score b { color: var(--ink); font-size: .95rem; }
+
+@media (min-width: 768px) {
+  .risk-board {
+    justify-self: center;
+    width: min(100%, max(35rem, calc((100svh - 18rem) * 16 / 9)));
+  }
+}
+@media (max-width: 767px) {
+  .risk-mobile-turn { display: flex; }
+  .risk-round .risk-clock { display: none; }
+  .risk-other-hands { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

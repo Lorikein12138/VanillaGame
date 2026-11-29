@@ -95,8 +95,8 @@ test('game directory, collapsible navigation and independent guest pages without
     await expect(page.getByRole('link', { name: '注册账号' })).toHaveAttribute('href', '/register');
     await expect(page.getByRole('link', { name: '返回主页' })).toHaveCount(0);
     await expectWithinViewport(page);
-    await nav.getByRole('link', { name: '我的对局' }).click();
-    await expect(page).toHaveURL(origin + '/my-matches');
+    await nav.getByRole('link', { name: '对局' }).click();
+    await expect(page).toHaveURL(origin + '/matches');
     await expect(page.getByRole('heading', { name: '待续对局' })).toBeVisible();
     await expect(page.getByRole('heading', { name: '个人资料' })).toHaveCount(0);
     await nav.getByRole('link', { name: '战绩' }).click();
@@ -104,7 +104,7 @@ test('game directory, collapsible navigation and independent guest pages without
     await expect(page.getByText('暂无对局记录。')).toBeVisible();
     await expect(page.getByRole('heading', { name: '待续对局' })).toHaveCount(0);
     await page.goBack();
-    await expect(page.getByRole('heading', { name: '我的对局' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '对局', exact: true })).toBeVisible();
     await page.goForward();
     await expect(page.getByRole('heading', { name: '我的战绩' })).toBeVisible();
     await nav.getByRole('link', { name: '主页', exact: true }).click();
@@ -117,8 +117,13 @@ test('game directory, collapsible navigation and independent guest pages without
     }
 
     await page.goto(origin + '/?view=account#my-rooms-heading');
-    await expect(page).toHaveURL(origin + '/my-matches');
-    await expect(page.getByRole('heading', { name: '我的对局' })).toBeVisible();
+    await expect(page).toHaveURL(origin + '/matches');
+    await expect(page.getByRole('heading', { name: '对局', exact: true })).toBeVisible();
+    for (const path of ['/my-matches', '/my-matches/', '/matches/']) {
+      await page.goto(origin + path);
+      await expect(page).toHaveURL(origin + '/matches');
+      await expect(page.getByRole('heading', { name: '对局', exact: true })).toBeVisible();
+    }
     await page.goto(origin + '/account#results-heading');
     await expect(page).toHaveURL(origin + '/results');
     await expect(page.getByRole('heading', { name: '我的战绩' })).toBeVisible();
@@ -201,7 +206,7 @@ test('a late room creation does not redirect a newer visit to the same page', as
     await (await created).finished();
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect(page).toHaveURL(createPath);
-    await page.getByRole('navigation').getByRole('link', { name: '我的对局' }).click();
+    await page.getByRole('navigation').getByRole('link', { name: '对局' }).click();
     await expect(page.getByText('延迟响应的房间')).toBeVisible();
   } finally {
     release.resolve();

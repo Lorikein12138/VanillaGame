@@ -4,12 +4,14 @@ import { limits } from '../shared/platform.ts';
 import type { GameOptionValues, GameSummary, MatchContinuation, Player, ResumeAction, RoomDirectoryEntry, RoomView, RoomVisibility } from '../shared/platform.ts';
 import { AuthPage } from './auth-page.tsx';
 import { ApiError, api, errorText, field, useQuery, useTask } from './api.ts';
-import { Dropdown, Feedback, Page, PauseDeadline } from './components.tsx';
+import { Dropdown, Feedback, focusSection, Page, PauseDeadline } from './components.tsx';
 import { GameOptionsEditor, SavedGameOptions } from './game-options.tsx';
-import { MatchPanel, useMatchCommand } from './matches.tsx';
+import { GameRules } from './game-rules.tsx';
+import { hasGameInformation, MatchPanel, useMatchCommand } from './matches.tsx';
 import { gameCover } from './game-art.ts';
 import { navigate, navigationForCurrentPage } from './navigation.ts';
 import { gameUrl, pathSegment, privateInviteUrl, roomUrl } from './routes.ts';
+import { useFocusedGame } from './workbench-mode.ts';
 
 const visibilityOptions = [
   { value: 'public', label: '公开' },
@@ -428,6 +430,8 @@ interface OptionDraft {
 
 export function RoomPage({ id, player, renderLobby }: { id: string; player: Player; renderLobby: (game: GameSummary) => ReactNode }) {
   const { room, update, end, reconnecting, error, retry } = useRoom(id, player.id);
+  const [roundTarget, setRoundTarget] = useState<HTMLDivElement | null>(null);
+  const [scoresTarget, setScoresTarget] = useState<HTMLDivElement | null>(null);
   const task = useTask();
   const optionTask = useTask();
   const clearOptionStatus = optionTask.clear;
@@ -447,6 +451,7 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
   const title = room?.name ?? '房间';
   const backHref = room && end?.code !== 'GAME_DISABLED' ? gameUrl(room.game.id) : '/';
   const canonicalRoomPath = room && roomUrl(room.game.id, room.number, room.status === 'started');
+  useFocusedGame(room?.status === 'started' && !end);
 
   useEffect(() => { document.title = `${title} · VanillaGame`; }, [title]);
   useEffect(() => {
@@ -525,15 +530,18 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
     </>}
   </Page>;
 
+  const showGameInformation = hasGameInformation(room);
   return <div className="room-workspace" data-phase={waiting ? 'waiting' : room.match ? 'playing' : 'suspended'}>
     {waiting && <div className="room-background" inert>{renderLobby(room.game)}</div>}
-    {room.match && <div className="room-table">
-      <MatchPanel key={`${room.match.id}:${room.viewerId}:${room.pauseEpoch}`} room={room} match={room.match} update={update} />
-    </div>}
-    <aside className="room-drawer" aria-labelledby="room-title">
+    {room.match && <MatchPanel key={`${room.match.id}:${room.viewerId}:${room.pauseEpoch}`} room={room} match={room.match}
+      update={update} roundTarget={roundTarget} scoresTarget={scoresTarget} />}
+    <aside className="room-drawer" id="room-information" tabIndex={-1} aria-labelledby="room-title">
       <header className="room-drawer-header">
-        <h2>{waiting ? '等候房间' : '房间'}</h2>
-        <a className="drawer-close" href={backHref} aria-label="返回大厅">×</a>
+        <h2>{waiting ? '等候房间' : '房间信息'}</h2>
+        {waiting ? <a className="drawer-close" href={backHref} aria-label="返回大厅">×</a> : <div className="room-actions">
+          {room.match && <button className="text-button match-information-link" type="button" onClick={() => focusSection('game-table')}>返回牌桌</button>}
+          <a className="soft-button" href={backHref}>退出房间</a>
+        </div>}
       </header>
       <div className="room-identity">
         {waiting && cover && <img src={cover} alt="" />}
@@ -542,6 +550,7 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
       </div>
       <Feedback error={error || task.error} />
       {error && <button className="soft-button" type="button" onClick={retry}>重新连接</button>}
+      {showGameInformation && <div ref={setRoundTarget} />}
         <section className="panel listing room-roster" aria-labelledby="room-seats">
           <header className="section-heading">
             <h2 id="room-seats">座位</h2>
@@ -551,7 +560,7 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
           <p className="room-status" role="status">{waiting ? '等候开局' : needsSetup ? '座位已锁定，等待房主初始化对局。'
             : room.pauseEpoch > 0 && continuation ? continuationStatus[continuation.phase] : '已开局，座位已锁定。'}</p>
           {room.pauseEpoch > 0 && continuation && <p>已回席 {continuation.returned.length} / {room.members.length} 人</p>}
-          <ul className="seat-list">
+          {showGameInformation ? <div ref={setScoresTarget} /> : <ul className="seat-list">
             {room.members.map((member) => <li key={member.id}>
               <div className="seat-description">
                 <span className="seat-number" aria-label={`${member.seat} 号座`}>{member.seat}</span>
@@ -572,7 +581,7 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
                 <div className="seat-description"><span className="seat-number" aria-hidden="true">+</span><span>空位</span></div>
               </li>
             ))}
-          </ul>
+          </ul>}
           {waiting && isHost && room.supportsBots && room.members.length < room.capacity &&
             <button className="soft-button add-bot" type="button" disabled={busy} onClick={() => run('add-bot')}>添加 AI</button>}
           {gameOptions && !canEditOptions && <SavedGameOptions options={gameOptions} />}
@@ -612,6 +621,10 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
             busy={busy} saving={optionTask.busy} dirty={optionsDirty} stale={optionsStale} error={optionTask.error} notice={optionTask.notice}
             onChange={changeOption} onSave={saveOptions} onReset={() => { setOptionDraft(null); clearOptionStatus(); }} />}
         </div>}
+        {showGameInformation && <details className="room-game-rules">
+          <summary>游戏规则</summary>
+          <GameRules gameId={room.game.id} />
+        </details>}
     </aside>
   </div>;
 }

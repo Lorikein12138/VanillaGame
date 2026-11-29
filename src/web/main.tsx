@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { GameSummary, Player } from '../shared/platform.ts';
@@ -8,6 +8,7 @@ import { NavIcon } from './nav-icon.tsx';
 import { setupNavigation, useLocation } from './navigation.ts';
 import { pathSegment } from './routes.ts';
 import { useAppSession } from './session.ts';
+import { FocusedGameContext } from './workbench-mode.ts';
 import brandMark from './assets/VanillaClub.png';
 import './styles.css';
 
@@ -41,12 +42,17 @@ function Workbench({ path, player, children }: { path: string; player: Player | 
   const [desktopCollapsed, setDesktopCollapsed] = useState(savedCollapse);
   const [compact, setCompact] = useState(() => matchMedia(compactViewport).matches);
   const [compactOpen, setCompactOpen] = useState(false);
+  const [focusedGame, setFocusedGame] = useState(false);
+  const setGameMode = useCallback((active: boolean) => {
+    setFocusedGame(active);
+    if (active) setCompactOpen(false);
+  }, []);
   const toggle = useRef<HTMLButtonElement>(null);
   const main = useRef<HTMLElement>(null);
   const collapsed = compact ? !compactOpen : desktopCollapsed;
   const links = [
     { icon: 'games', label: '主页', href: '/' },
-    { icon: 'rooms', label: '我的对局', href: '/my-matches' },
+    { icon: 'rooms', label: '对局', href: '/matches' },
     { icon: 'results', label: '战绩', href: '/results' },
     { icon: 'account', label: '账户', href: '/account' },
     ...(player?.role === 'admin' ? [{ icon: 'admin', label: '管理', href: '/console' }] as const : []),
@@ -102,9 +108,9 @@ function Workbench({ path, player, children }: { path: string; player: Player | 
     });
   }
 
-  return <div className="workbench" data-nav-collapsed={collapsed} data-nav-overlay={compactOpen}>
+  return <div className="workbench" data-nav-collapsed={collapsed} data-nav-overlay={!focusedGame && compactOpen} data-focused-game={focusedGame}>
     <a href="#main" className="skip-link" onClick={skipToContent}>跳到主要内容</a>
-    <aside className="workspace-sidebar">
+    {!focusedGame && <aside className="workspace-sidebar">
       <div className="sidebar-brand">
         <a href="/" className="brand" aria-label="VanillaGame" onClick={closeOnLink}>
           <img className="brand-mark" src={brandMark} alt="" width={26} height={26} /><span>VanillaGame</span>
@@ -117,12 +123,14 @@ function Workbench({ path, player, children }: { path: string; player: Player | 
           <NavIcon name={icon} /><span>{label}</span>
         </a>)}
       </nav>
-    </aside>
-    <button type="button" className="sidebar-scrim" aria-label="关闭侧栏" tabIndex={-1} onClick={() => {
+    </aside>}
+    {!focusedGame && <button type="button" className="sidebar-scrim" aria-label="关闭侧栏" tabIndex={-1} onClick={() => {
       setCompactOpen(false);
       toggle.current?.focus();
-    }} />
-    <main id="main" ref={main} tabIndex={-1} className="shell" inert={compactOpen}>{children}</main>
+    }} />}
+    <main id="main" ref={main} tabIndex={-1} className="shell" inert={!focusedGame && compactOpen}>
+      <FocusedGameContext.Provider value={setGameMode}>{children}</FocusedGameContext.Provider>
+    </main>
   </div>;
 }
 
@@ -193,9 +201,9 @@ function App() {
     content = loading ? sessionWait
       : player ? <RoomPage key={player.id} id={legacyRoomId} player={player} renderLobby={renderLobby} />
         : <Page title="房间"><div className="panel form-panel"><p>请用有座位的原身份进入房间。</p><a href="/login">登录账号</a></div></Page>;
-  } else if (path === '/account' || path === '/my-matches' || path === '/results') {
+  } else if (path === '/account' || path === '/matches' || path === '/results') {
     content = loading ? sessionWait : player && (path === '/account' ? <AccountPage key={player.id} player={player} onPlayer={onPlayer} />
-      : path === '/my-matches' ? <MyMatchesPage key={player.id} player={player} /> : <OwnResultsPage key={player.id} player={player} />);
+      : path === '/matches' ? <MyMatchesPage key={player.id} player={player} /> : <OwnResultsPage key={player.id} player={player} />);
   } else content = <Page title="未找到页面"><p>请检查地址或从主页继续浏览。</p></Page>;
 
   return <Workbench path={path} player={player}>

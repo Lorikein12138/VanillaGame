@@ -16,23 +16,25 @@ function move(state: PaperState, input: JsonValue, actor = paperSeats[state.turn
   return changed.state as PaperState;
 }
 
-test('the production deck has 52 distinct cards, deals five per seat and opens with two numbers', () => {
+test('the production deck has 60 distinct cards, deals five per seat and opens with two numbers', () => {
   for (const size of [2, 6]) {
     let calls = 0;
     const seats = Array.from({ length: size }, (_, index) => ({ id: String(index), seat: index * 2 + 1 })).reverse();
-    const random = () => (++calls === 40 ? 10 / 13 : .999);
+    const random = () => (++calls === 47 ? 10.5 / 14 : .999);
     const state = game.setup({ ...paperContext, seats, random }) as PaperState;
     const ids = deckIds(state);
-    assert.equal(ids.length, 52);
-    assert.equal(new Set(ids).size, 52);
-    assert.equal(ids.filter((id) => id.endsWith('-block')).length, 4);
+    assert.equal(ids.length, 60);
+    assert.equal(new Set(ids).size, 60);
+    for (const kind of ['block', 'reroute', 'link']) {
+      assert.equal(ids.filter((id) => id.endsWith(`-${kind}`)).length, 4);
+    }
     assert.equal(state.turn, size - 1);
     assert.deepEqual(state.hands.map((hand) => hand.length), Array(size).fill(5));
-    assert.equal(state.draw.length, 50 - size * 5);
-    assert.ok(Object.values(state.lanes).every((id) => !id.endsWith('-block')));
+    assert.equal(state.draw.length, 58 - size * 5);
+    assert.ok(Object.values(state.lanes).every((id) => /-[1-6]-[12]$/.test(id)));
     if (size === 2) {
-      assert.ok(state.draw.includes('clay-block'));
-      assert.ok(calls > 52);
+      assert.ok(state.draw.includes('clay-reroute'));
+      assert.ok(calls > 60);
     }
     const view = game.view(state, seats.at(-1)!, seats);
     assert.deepEqual(view.cardPlay?.hand.map(({ id }) => id), state.hands[0]);
@@ -62,7 +64,7 @@ test('legal actions match both targets, reject wrong owners and malformed input,
   assert.deepEqual(state, original);
   const branch = move(state, play('clay-1-1', 'right'));
   assert.equal(branch.lanes.right, 'clay-1-1');
-  assert.equal(new Set(deckIds(branch)).size, 52);
+  assert.equal(new Set(deckIds(branch)).size, 60);
 
   const sealed = move(state, play('clay-block', 'left'));
   assert.equal(sealed.blocked, 'left');
@@ -73,6 +75,83 @@ test('legal actions match both targets, reject wrong owners and malformed input,
   const after = move(resealed, play('clay-1-1', 'left'));
   assert.equal(after.blocked, null);
   assert.deepEqual(new Set(deckIds(after)), new Set(deckIds(state)));
+});
+
+test('legacy matches keep the recorded 52-card deck and turn', () => {
+  const state = paperPosition();
+  state.draw = state.draw.filter((id) => !id.endsWith('-link') && !id.endsWith('-reroute'));
+  assert.equal((game.view(state, paperSeats[0], paperSeats).details as PaperTable).bonusLane, null);
+  const after = move(state, play('clay-1-1', 'left'));
+  assert.equal(after.turn, 1);
+  assert.equal(deckIds(after).length, 52);
+  assert.deepEqual(new Set(deckIds(after)), new Set(deckIds(state)));
+});
+
+test('reroute changes any open lane to its own color and leaves the other lane unchanged', () => {
+  const state = paperPosition({ hands: [['wheat-reroute', 'wheat-3-1'], ['indigo-reroute', 'clay-1-1', 'wheat-4-1']], blocked: 'right' });
+  assert.deepEqual(game.move(state, play('wheat-reroute', 'right'), paperSeats[0], paperContext), { ok: false });
+  const after = move(state, play('wheat-reroute', 'left'));
+  assert.deepEqual(after.lanes, { left: 'wheat-reroute', right: state.lanes.right });
+  assert.deepEqual(after.recycle, [state.lanes.left]);
+  assert.deepEqual(new Set(deckIds(after)), new Set(deckIds(state)));
+  assert.equal(after.blocked, null);
+  assert.deepEqual(game.move(after, play('clay-1-1', 'left'), paperSeats[1], paperContext), { ok: false });
+  assert.ok(game.move(after, play('wheat-4-1', 'left'), paperSeats[1], paperContext).ok);
+  assert.ok(game.move(after, play('indigo-reroute', 'left'), paperSeats[1], paperContext).ok);
+});
+
+test('linked moves stay on the other lane and persist until played or explicitly ended', () => {
+  const state = paperPosition({ hands: [['clay-link', 'moss-link', 'wheat-reroute', 'clay-3-1'], ['moss-3-1']], passes: 1 });
+  for (const input of [play('clay-link', 'right'), { type: 'end-link' }]) {
+    assert.deepEqual(game.move(state, input, paperSeats[0], paperContext), { ok: false });
+  }
+  const pending = move(state, play('clay-link', 'left'));
+  assert.equal(pending.turn, 0);
+  assert.equal(pending.bonusLane, 'right');
+  assert.equal(pending.passes, 0);
+  const watch = game.view(pending, paperSeats[1], paperSeats);
+  assert.equal((watch.details as PaperTable).bonusLane, 'right');
+  assert.deepEqual(watch.actions, []);
+  for (const id of pending.hands[0]) assert.ok(!JSON.stringify(watch).includes(id));
+  for (const input of [play('wheat-reroute', 'left'), play('clay-3-1', 'right'), { type: 'draw' }, { type: 'pass' }]) {
+    assert.deepEqual(game.move(pending, input, paperSeats[0], paperContext), { ok: false });
+  }
+  const ended = move(pending, { type: 'end-link' });
+  assert.equal(ended.turn, 1);
+  assert.equal(ended.bonusLane, null);
+  assert.equal(ended.passes, 0);
+  assert.deepEqual(ended.lanes, pending.lanes);
+  const linkedAgain = move(pending, play('moss-link', 'right'));
+  assert.equal(linkedAgain.turn, 1);
+  assert.equal(linkedAgain.bonusLane, null);
+  const rerouted = move(pending, play('wheat-reroute', 'right'));
+  assert.equal(rerouted.lanes.right, 'wheat-reroute');
+  assert.equal(rerouted.turn, 1);
+  assert.equal(rerouted.bonusLane, null);
+});
+
+test('links respect seals, hand off with no legal bonus and settle after the last card', () => {
+  for (const settings of [
+    { hands: [['clay-link', 'wheat-3-1'], ['moss-3-1']] },
+    { hands: [['clay-link', 'wheat-reroute'], ['moss-3-1']], blocked: 'right' as const },
+  ]) {
+    const after = move(paperPosition(settings), play('clay-link', 'left'));
+    assert.equal(after.turn, 1);
+    assert.equal(after.bonusLane, null);
+    assert.equal(after.blocked, null);
+  }
+  const pending = move(paperPosition({ hands: [['clay-link', 'moss-block', 'wheat-3-1'], ['moss-3-1']] }), play('clay-link', 'left'));
+  const sealed = move(pending, play('moss-block', 'right'));
+  assert.equal(sealed.blocked, 'right');
+  assert.equal(sealed.turn, 1);
+  assert.equal(sealed.bonusLane, null);
+  const won = move(move(paperPosition({ hands: [['clay-link', 'wheat-reroute'], ['moss-3-1']] }), play('clay-link', 'left')), play('wheat-reroute', 'right'));
+  assert.equal(won.lanes.right, 'wheat-reroute');
+  assert.equal(won.bonusLane, null);
+  assert.deepEqual(won.finish, { seats: [0] });
+  const immediate = move(paperPosition({ hands: [['clay-link'], ['moss-3-1']] }), play('clay-link', 'left'));
+  assert.equal(immediate.bonusLane, null);
+  assert.deepEqual(immediate.finish, { seats: [0] });
 });
 
 test('a forced draw replenishes from covered cards and consumes the turn even if the drawn card fits', () => {

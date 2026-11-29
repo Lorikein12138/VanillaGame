@@ -4,6 +4,7 @@ import { paperPaths } from '../../src/shared/paper-paths.ts';
 import type { RoomView } from '../../src/shared/platform.ts';
 import { center, pointer } from '../fixtures/browser-pointer.ts';
 import { paperPosition } from '../fixtures/paper-paths.ts';
+import type { PaperState } from '../fixtures/paper-paths.ts';
 import { fixtureAdmin, startRoomFixture } from '../fixtures/rooms.ts';
 
 const board = (page: Page) => page.getByRole('region', { name: '对局', exact: true });
@@ -12,8 +13,12 @@ const card = (page: Page, name: string) => hand(page).getByRole('button', { name
 const lane = (page: Page, side: 'left' | 'right') => board(page).locator(`[data-target="${side}"]`);
 const chooser = (page: Page) => board(page).getByRole('group', { name: /选择路线$/ });
 
-const test = base.extend<{ secondSeat: Page }>({
-  secondSeat: async ({ page, browser, isMobile }, use) => {
+const test = base.extend<{ secondSeat: Page; startingHands: PaperState['hands'] }>({
+  startingHands: [[
+    ['clay-1-1', 'moss-4-1', 'clay-block', 'wheat-1-1', 'indigo-2-1', 'clay-3-2', 'wheat-5-1'],
+    ['moss-1-1', 'clay-2-1', 'indigo-6-1'],
+  ], { option: true }],
+  secondSeat: async ({ page, browser, isMobile, startingHands }, use) => {
     const fixture = await startRoomFixture(true, 'registered');
     const friendContext = await browser.newContext({ viewport: page.viewportSize()!, isMobile, hasTouch: isMobile });
     const friend = await friendContext.newPage();
@@ -40,14 +45,11 @@ const test = base.extend<{ secondSeat: Page }>({
       const opened = await start.json() as RoomView;
       expect(opened.match?.view.cardPlay?.hand).toHaveLength(5);
       await fixture.pool.query('UPDATE matches SET state = $2::jsonb WHERE room_id = $1', [id, JSON.stringify(paperPosition({
-        hands: [
-          ['clay-1-1', 'moss-4-1', 'clay-block', 'wheat-1-1', 'indigo-2-1', 'clay-3-2', 'wheat-5-1'],
-          ['moss-1-1', 'clay-2-1', 'indigo-6-1'],
-        ],
+        hands: startingHands,
       }))]);
       await Promise.all([page, friend].map((member) => member.goto(`${origin}/?view=room&id=${id}`)));
-      await expect(card(page, '陶红 1')).toBeVisible();
-      await expect(lane(friend, 'right').getByRole('img', { name: '苔绿 1' })).toHaveText('1');
+      await expect(hand(page).getByRole('button').first()).toBeVisible();
+      await expect(lane(friend, 'right').getByRole('img', { name: '苔绿 1' })).toBeVisible();
       await use(friend);
     } finally {
       try {
@@ -84,7 +86,8 @@ test('uses left and right drops, rejects invalid gestures and sends a forced dra
   for (const member of [page, secondSeat]) {
     expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBe(member.viewportSize()!.width);
     await expect(board(member).getByRole('list', { name: '各席余牌' })).toContainText('7 张');
-    await expect(board(member).locator('.paper-stock img')).toHaveJSProperty('naturalWidth', 384);
+    await expect.poll(() => board(member).locator('.paper-stock img')
+      .evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   }
   await expect(hand(secondSeat).getByRole('button')).toHaveCount(0);
   await expect(hand(secondSeat).getByRole('img', { name: /麦黄/ })).toHaveCount(0);
@@ -108,7 +111,7 @@ test('uses left and right drops, rejects invalid gestures and sends a forced dra
   expect(friendSent).toEqual([{ type: 'play', cardId: 'moss-1-1', lane: 'right' }]);
 
   const seal = card(page, '陶红 封路');
-  await expect(seal).toHaveText('封');
+  await expect(seal.locator('.paper-mark')).toHaveText('封');
   if (isMobile) await seal.tap(); else await seal.click();
   await expect(lane(secondSeat, 'left')).toContainText('本回合封锁');
   await expect(chooser(page)).toHaveCount(0);
@@ -159,4 +162,32 @@ test('dual-route taps and keyboard selection focus the first route and restore f
   await expect(chooser(page)).toHaveCount(0);
   await expect(lane(secondSeat, 'right').getByRole('img', { name: '麦黄 1' })).toBeVisible();
   expect(sent).toEqual([{ type: 'play', cardId: 'wheat-1-1', lane: 'right' }]);
+});
+
+test.describe('new special cards', () => {
+  test.use({ startingHands: [[
+    ['clay-link', 'wheat-reroute', 'indigo-3-1'], ['wheat-link', 'moss-reroute', 'clay-4-1'],
+  ], { scope: 'test' }] });
+
+  test('restores a pending link on reload and limits reroute to its bonus lane', async ({ page, secondSeat, isMobile }) => {
+    const sent = trackMoves(page);
+    await card(page, '陶红 连行').press('Enter');
+    await expect(board(page).getByRole('status')).toContainText('仅可打到右路');
+    await expect(lane(secondSeat, 'right')).toContainText('连行目标');
+    await page.reload();
+    const reroute = card(page, '麦黄 改道');
+    await expect(reroute).toBeEnabled();
+    await expect(lane(page, 'right')).toContainText('连行目标');
+    const invalid = await pickUp(page, isMobile, reroute, lane(page, 'left'));
+    await expect(lane(page, 'left')).not.toHaveAttribute('data-available', 'true');
+    await invalid.end();
+    expect(sent).toEqual([{ type: 'play', cardId: 'clay-link', lane: 'left' }]);
+    if (isMobile) await reroute.tap(); else await reroute.click();
+    await expect(lane(secondSeat, 'right').getByRole('img', { name: '麦黄 改道' })).toBeVisible();
+    await card(secondSeat, '麦黄 连行').press('Enter');
+    await expect(lane(secondSeat, 'left')).toContainText('连行目标');
+    await board(secondSeat).getByRole('button', { name: '结束连行' }).click();
+    await expect(board(page).getByRole('status')).toHaveText('轮到你');
+    await expect(lane(page, 'left')).not.toContainText('连行目标');
+  });
 });

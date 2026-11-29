@@ -3,6 +3,7 @@ import { paperPathsModule } from '../../src/server/paper-paths.ts';
 export type PaperState = {
   lanes: { left: string; right: string };
   blocked: 'left' | 'right' | null;
+  bonusLane?: 'left' | 'right' | null;
   hands: string[][];
   draw: string[];
   recycle: string[];

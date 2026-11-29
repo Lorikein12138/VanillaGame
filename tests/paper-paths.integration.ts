@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { paperPaths } from '../src/shared/paper-paths.ts';
 import type { GameSummary, ManagedGame, Result, Results, ResumeAction, RoomView, Session } from '../src/shared/platform.ts';
-import { deckIds } from './fixtures/paper-paths.ts';
+import { deckIds, paperPosition } from './fixtures/paper-paths.ts';
 import type { PaperState } from './fixtures/paper-paths.ts';
 import { client, expectError } from './fixtures/room-client.ts';
 import { fixtureAdmin, startRoomFixture } from './fixtures/rooms.ts';
@@ -76,7 +76,7 @@ test('the registered game supports enablement, private projection, persisted con
     const event = (await stream.next()).value;
     assert.equal(event?.event, 'room');
     assert.deepEqual(event?.data, views[index]);
-    assert.equal(new Set(deckIds(states)).size, 52);
+    assert.equal(new Set(deckIds(states)).size, 60);
     const view = views[index].match!.view;
     assert.deepEqual(view.cardPlay?.hand.map(({ id }) => id), states.hands[index]);
     assert.equal(states.hands[index].length, 5);
@@ -87,13 +87,17 @@ test('the registered game supports enablement, private projection, persisted con
     }
   }
 
-  const first = states.turn;
+  // Give the second seat a link with a legal follow-up, then pause before that follow-up.
+  const position = paperPosition({ hands: [['clay-2-1'], ['clay-link', 'wheat-reroute']], turn: 1 });
+  await fixture.pool.query('UPDATE matches SET state = $2::jsonb WHERE room_id = $1', [room.id, JSON.stringify(position)]);
+  views = await Promise.all(actors.map((actor) => snapshot(actor.room(room))));
+  const first = position.turn;
   const action = views[first].match!.view.actions[0].move as object;
   const request = command(views[first], action);
   await expectError(actors[1 - first].action(room, request), 409, 'INVALID_MOVE');
-  await expectError(actors[first].action(room, command(views[first], { type: 'play', cardId: states.hands[first][0], lane: 'missing' })),
+  await expectError(actors[first].action(room, command(views[first], { type: 'play', cardId: position.hands[first][0], lane: 'missing' })),
     409, 'INVALID_MOVE');
-  assert.deepEqual(await readState(), states);
+  assert.deepEqual(await readState(), position);
   const played = await snapshot(actors[first].action(room, request));
   assert.equal(played.revision, views[first].revision + 1);
   assert.deepEqual(await snapshot(actors[first].action(room, request)), played);
@@ -107,13 +111,9 @@ test('the registered game supports enablement, private projection, persisted con
   }
   streams.abort();
 
-  // Pause after the host's turn, when the other player must return before the game can advance.
-  if (first === 1) {
-    await snapshot(owner.action(room, command(views[0], views[0].match!.view.actions[0].move as object)));
-    views = await Promise.all(actors.map((actor) => snapshot(actor.room(room))));
-  }
   const stored = await readState();
   assert.equal(stored.turn, 1);
+  assert.equal(stored.bonusLane, 'right');
   const paused = await snapshot(owner.action(room, continuation(views[0], 'pause')));
   assert.equal(paused.match, undefined);
   await fixture.restart();
@@ -149,6 +149,6 @@ test('the registered game supports enablement, private projection, persisted con
   assert.deepEqual((await body<Results>(owner.request('/me/results'))).results, results.slice(0, 1));
   const { rows } = await fixture.pool.query('SELECT principal_id, outcome FROM result_players WHERE match_id = $1', [results[0].matchId]);
   assert.deepEqual(rows, [{ principal_id: account.id, outcome: results[0].outcome }]);
-  assert.equal(new Set(deckIds(await readState())).size, 52);
+  assert.equal(new Set(deckIds(await readState())).size, 60);
   assert.notEqual(guest.id, account.id);
 });

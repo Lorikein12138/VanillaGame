@@ -127,6 +127,8 @@ test('two sessions match, prepare, lock seats and exit on administrator disable'
     for (const member of [page, guest]) {
       const dialog = member.getByRole('dialog', { name: '游戏已停用' });
       await expect(dialog).toBeVisible();
+      await expect(dialog.locator('.notice-layer:popover-open')).toBeVisible();
+      await expect(dialog.getByRole('alert')).toContainText('已停用');
       const back = dialog.getByRole('link', { name: '返回主页' });
       await expect(back).toBeFocused();
       await expectWithinViewport(member);
@@ -152,7 +154,7 @@ test('private invite excludes public matching and survives guest-to-account logi
     const permissions = friend.getByRole('checkbox', { name: '允许游客加入其他玩家的房间' });
     await permissions.uncheck();
     await friend.getByRole('button', { name: '保存平台设置' }).click();
-    await expect(friend.getByText('平台设置已保存。')).toBeVisible();
+    await expect(friend.locator('.app-notice')).toHaveText('平台设置已保存。');
     await friend.context().clearCookies();
 
     await page.goto(`${fixture.origin}/${fixtureGame.id}/lobby`);
@@ -351,14 +353,14 @@ test('retries the next room page without losing the rooms already loaded', async
   } finally {
     releaseFailure();
   }
-  await expect(rooms.getByRole('alert')).toHaveText('暂时无法读取房间。');
+  await expect(page.getByRole('alert')).toHaveText('暂时无法读取房间。');
   await rooms.getByRole('button', { name: '重试' }).click();
   await expect(rows).toHaveCount(21);
   const allRooms = await rows.getByText(/^找回分页 /).allTextContents();
   expect(allRooms.slice(0, 20)).toEqual(firstPage);
   expect(new Set(allRooms).size).toBe(21);
   expect(nextRequests).toBe(2);
-  await expect(rooms.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(rooms.getByRole('button')).toHaveCount(0);
   await expectWithinViewport(page);
 });

@@ -84,11 +84,12 @@ export async function setDecision(
 export function matchView(match: MatchState, game: GameModule, actorId: string, seats: readonly GameSeat[]): MatchView {
   const actor = seats.find((seat) => seat.id === actorId);
   if (!actor) throw new Error('Match viewer has no locked seat');
-  const { summary, actions, details, cardPlay } = game.view(match.state, actor, seats);
+  const { summary, actions, details, cardPlay, notices } = game.view(match.state, actor, seats);
   const view = {
     summary,
     actions: match.finish ? [] : actions.map(({ id, label, move }) => ({ id, label, move })),
     details,
+    notices,
     cardPlay: cardPlay && { hand: cardPlay.hand.map(({ id, label, actionId, targetActions }) => ({
       id, label, actionId: match.finish ? undefined : actionId,
       targetActions: match.finish ? undefined : targetActions?.map(({ targetId, actionId }) => ({ targetId, actionId })),

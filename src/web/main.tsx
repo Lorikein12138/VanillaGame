@@ -5,6 +5,7 @@ import type { GameSummary, Player } from '../shared/platform.ts';
 import type { AuthView } from './auth-page.tsx';
 import { Feedback, Page } from './components.tsx';
 import { NavIcon } from './nav-icon.tsx';
+import { NoticeProvider } from './notices.tsx';
 import { setupNavigation, useLocation } from './navigation.ts';
 import { pathSegment } from './routes.ts';
 import { useAppSession } from './session.ts';
@@ -181,7 +182,7 @@ function App() {
   const credentialHash = authView === 'verify' || authView === 'reset' || routeRoot === 'invite' ? url.hash : '';
   const sessionWait = <p role="status" className="route-status">正在读取会话…</p>;
   const loadingRoute = <p role="status" className="route-status">正在加载页面…</p>;
-  const sessionProblem = <div className="route-status"><Feedback error={error} /><button className="soft-button" type="button" onClick={retry}>重试</button></div>;
+  const sessionProblem = <div className="session-retry"><Feedback error={error} /><button className="soft-button" type="button" onClick={retry}>重试</button></div>;
 
   let content;
   if (path === '/') content = <GameDirectory />;
@@ -206,14 +207,14 @@ function App() {
       : path === '/matches' ? <MyMatchesPage key={player.id} player={player} /> : <OwnResultsPage key={player.id} player={player} />);
   } else content = <Page title="未找到页面"><p>请检查地址或从主页继续浏览。</p></Page>;
 
-  return <Workbench path={path} player={player}>
+  return <NoticeProvider scope={routeKey + credentialHash}><Workbench path={path} player={player}>
     {error && sessionProblem}
     <RouteErrorBoundary key={routeKey + credentialHash}>
       <Suspense fallback={loadingRoute}>
         <RouteView href={url.href} visited={visited}>{content}</RouteView>
       </Suspense>
     </RouteErrorBoundary>
-  </Workbench>;
+  </Workbench></NoticeProvider>;
 }
 
 setupNavigation();

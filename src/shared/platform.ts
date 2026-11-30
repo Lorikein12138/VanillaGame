@@ -154,11 +154,18 @@ export interface HandCard {
   targetActions?: readonly { targetId: string; actionId: string }[];
 }
 
+export interface GameNotice {
+  id: number;
+  kind: string;
+  value?: JsonValue;
+}
+
 export interface GameView {
   summary: string;
   actions: MatchAction[];
   details?: JsonValue;
   cardPlay?: { hand: readonly HandCard[] };
+  notices?: readonly GameNotice[];
 }
 
 export interface MatchDecision {

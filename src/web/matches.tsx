@@ -151,7 +151,7 @@ export function MatchPanel({ room, match, receivedAt, update, roundTarget, score
         </header>
         <Feedback error={task.error} />
         <GamePanel {...props} />
-        {task.pending && !task.busy && <button className="soft-button" type="button" onClick={task.retry}>重试操作</button>}
+        {task.pending && !task.busy && <button className="soft-button match-retry" type="button" onClick={task.retry}>重试操作</button>}
         {result && !presentation && <p role="status">本局{outcomeLabels[result.outcome]}</p>}
       </section>
     </div>

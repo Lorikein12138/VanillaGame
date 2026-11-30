@@ -78,7 +78,7 @@ test('saves room options from mobile and keyboard controls and updates the other
     }
     await rounds.fill('');
     await save.click();
-    await expect(editor.getByRole('alert')).toContainText('请输入 0 到 12 之间的整数。');
+    await expect(page.getByRole('alert')).toContainText('请输入 0 到 12 之间的整数。');
     await expect(rounds).toHaveValue('');
 
     const renamed = await action({ action: 'settings', name: '改过名字的玩法房', visibility: 'public', capacity: 3 });
@@ -99,7 +99,7 @@ test('saves room options from mobile and keyboard controls and updates the other
       await route.continue();
     }, { times: 1 });
     await save.click();
-    await expect(editor.getByRole('alert')).toContainText('房间规则已更新');
+    await expect(page.getByRole('alert')).toContainText('房间规则已更新');
     await expect(rounds).toHaveValue('8');
     await expect(save).toBeDisabled();
     await expect(ready).toBeVisible();
@@ -107,14 +107,14 @@ test('saves room options from mobile and keyboard controls and updates the other
     await editor.getByRole('button', { name: '载入当前设置' }).click();
     await expect(rounds).toHaveValue('4');
     await expect(checkbox).not.toBeChecked();
-    await expect(editor.getByRole('alert')).toHaveCount(0);
+    await expect(page.getByRole('alert')).toHaveCount(0);
 
     await ready.click();
     await expect(cancelReady).toBeVisible();
     await rounds.fill('8');
     if (isMobile) await save.tap();
     else await save.click();
-    await expect(editor.getByRole('status')).toHaveText('游戏设置已保存。');
+    await expect(page.locator('.app-notice')).toHaveText('游戏设置已保存。');
     await expect(selected(friend)).toContainText('8');
     await expect(ready).toBeVisible();
     await expect(begin).toBeDisabled();

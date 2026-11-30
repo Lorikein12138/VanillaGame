@@ -46,10 +46,12 @@ export function errorText(error: unknown) {
   return error instanceof Error ? error.message : '请求失败，请稍后重试。';
 }
 
+export type FeedbackContent = string | { text: string };
+
 export function useTask() {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [error, setError] = useState<FeedbackContent>('');
+  const [notice, setNotice] = useState<FeedbackContent>('');
   const clear = useCallback(() => {
     setError('');
     setNotice('');
@@ -60,9 +62,10 @@ export function useTask() {
     setBusy(true);
     clear();
     try {
-      setNotice(await work() || '');
+      const text = await work();
+      if (text) setNotice({ text });
     } catch (failure) {
-      setError(errorText(failure));
+      setError({ text: errorText(failure) });
     } finally {
       setBusy(false);
     }

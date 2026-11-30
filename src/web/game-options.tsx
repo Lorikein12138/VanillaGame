@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import type { FormEvent } from 'react';
+import type { FeedbackContent } from './api.ts';
 import type { GameOptionDefinition, GameOptions, GameOptionValues } from '../shared/platform.ts';
 import { Dropdown, Feedback } from './components.tsx';
 
@@ -47,8 +48,8 @@ export function GameOptionsEditor({ definitions, values, busy, saving, dirty, st
   saving: boolean;
   dirty: boolean;
   stale: boolean;
-  error: string;
-  notice: string;
+  error: FeedbackContent;
+  notice: FeedbackContent;
   onChange: (key: string, value: GameOptionValues[string]) => void;
   onSave: () => void;
   onReset: () => void;

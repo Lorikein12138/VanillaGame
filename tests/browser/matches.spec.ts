@@ -131,10 +131,15 @@ test('plays from two personalized sessions, retries and keeps guest results with
     await oldTab.close();
     await page.getByRole('button', { name: '退出游戏' }).click();
     const confirm = page.getByRole('dialog', { name: '确认退出游戏' });
-    await expect(confirm).toContainText('本局不计入战绩');
+    await expect(confirm).toContainText('如果所有真人都退出，本局将取消');
     await confirm.getByRole('button', { name: '确认退出' }).click();
     await expect(page).toHaveURL(`${lobby}/${fixtureGame.id}/lobby`);
     await expect(friend).toHaveURL(gamePath);
+    await expect(board(friend)).toContainText('计数 0');
+    await friend.getByRole('button', { name: '退出游戏' }).click();
+    await friend.getByRole('button', { name: '确认退出' }).click();
+    await expect(friend).toHaveURL(`${lobby}/${fixtureGame.id}/lobby`);
+    await friend.goto(gamePath);
     const cancelled = friend.getByRole('dialog', { name: '房主已退出，游戏结束' });
     await expect(cancelled).toContainText('本局不计入战绩');
     await expect(cancelled).toContainText('结束时间');
@@ -207,6 +212,35 @@ async function processOldExit(page: Page, roomApi: string, release: () => void) 
   await (await oldExit).finished();
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
+
+test('settles after the host leaves and exits to the game lobby', async ({ page, browser, isMobile }) => {
+  const fixture = await startRoomFixture(true);
+  const friend = await browser.newPage({ viewport: page.viewportSize()!, isMobile, hasTouch: isMobile });
+  const lobby = `${fixture.origin}/${fixtureGame.id}/lobby`;
+  const exit = (member: Page) => member.getByRole('button', { name: '退出游戏', exact: true });
+  const move = (member: Page) => member.getByRole('button', { name: '推进验收计数' });
+  try {
+    const { waiting } = await startCounterMatch(fixture, page, friend);
+    await move(page).click();
+    await expect(move(friend)).toBeVisible();
+    await exit(page).click();
+    await page.getByRole('button', { name: '确认退出' }).click();
+    await expect(page).toHaveURL(lobby);
+    await expect(friend).toHaveURL(waiting.replace('/room/', '/game/'));
+    await move(friend).click();
+    const settlement = friend.getByRole('dialog', { name: '游戏结束', exact: true });
+    await expect(settlement).toContainText('你的结果胜利');
+    await friend.reload();
+    await expect(settlement).toContainText('你的结果胜利');
+    await settlement.getByRole('button', { name: '退出游戏', exact: true }).click();
+    await expect(friend).toHaveURL(lobby);
+    await expect(friend.getByText('当前没有等待加入的公开房间。')).toBeVisible();
+  } finally {
+    await friend.close();
+    await page.context().close();
+    await fixture.close();
+  }
+});
 
 for (const delayed of ['waiting snapshot', 'match changed', 'missing room', 'current waiting refresh'] as const) {
   const title = delayed === 'current waiting refresh'

@@ -188,7 +188,7 @@ test('private invite excludes public matching and survives guest-to-account logi
     await page.goto(`${fixture.origin}/${fixtureGame.id}/lobby`);
     await enterGuest(page);
     await page.getByRole('button', { name: '创建房间' }).click();
-    await page.getByRole('textbox', { name: '房间名称' }).fill(roomName);
+    await page.getByRole('textbox', { name: '房间名称' }).fill(roomName.slice(0, 16));
     const visibility = page.getByRole('button', { name: /可见范围/ });
     await visibility.focus();
     await visibility.press('ArrowDown');
@@ -197,7 +197,14 @@ test('private invite excludes public matching and survives guest-to-account logi
     await options.press('End');
     await options.press('Enter');
     await expect(visibility).toBeFocused();
+    const created = page.waitForResponse((response) => response.url().endsWith('/api/rooms') && response.request().method() === 'POST');
     await page.getByRole('dialog', { name: '创建房间' }).getByRole('button', { name: '创建房间' }).click();
+    const response = await created;
+    expect(response.status()).toBe(201);
+    const room = await response.json() as RoomView;
+    await page.waitForURL(/\/room\/[A-Z0-9]{16}$/);
+    await fixture.pool.query('UPDATE rooms SET name = $2 WHERE id = $1', [room.id, roomName]);
+    await page.reload();
     await expect(page.getByRole('heading', { name: roomName })).toBeVisible();
     const roomUrl = page.url();
     await page.getByRole('button', { name: '生成邀请链接' }).click();

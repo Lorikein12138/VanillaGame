@@ -35,7 +35,7 @@ export async function waitingDecisions(pool: Pool) {
   return rows;
 }
 
-export function acquirePresence(pool: Pool, roomId: string, actorId: string, connectionId: string, generation: number) {
+export function acquirePresence(pool: Pool, roomId: string, actorId: string, connectionId: string, generation: number, matchId?: string) {
   return transaction(pool, async (client) => {
     // A connection returning ownership and an automated move serialize on the same room.
     await client.query('SELECT id FROM rooms WHERE id = $1 FOR UPDATE', [roomId]);
@@ -46,12 +46,19 @@ export function acquirePresence(pool: Pool, roomId: string, actorId: string, con
       JOIN principals p ON p.id = rm.principal_id
       WHERE rm.room_id = $1 AND rm.principal_id = $2 AND r.status <> 'closed' AND p.bot_room_id IS NULL
         AND rm.presence_generation = $4 AND (r.status <> 'waiting' OR r.waiting_idle_deadline_at > clock_timestamp())
+        AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.room_id = r.id AND m.host_id = $2 AND m.close_after_finish)
+        AND (NOT rm.exited_match OR (r.status = 'started' AND EXISTS (
+          SELECT 1 FROM matches m WHERE m.room_id = r.id AND m.id = $6 AND m.finished_at IS NULL AND m.cancelled_at IS NULL
+        )))
       ON CONFLICT (room_id, principal_id, connection_id) DO UPDATE SET expires_at = EXCLUDED.expires_at
       RETURNING room_id, expires_at
+    ), resumed AS (
+      UPDATE room_members rm SET exited_match = false FROM renewed
+      WHERE rm.room_id = renewed.room_id AND rm.principal_id = $2 AND rm.exited_match
     )
     UPDATE rooms r SET waiting_idle_deadline_at = GREATEST(r.waiting_idle_deadline_at, renewed.expires_at + ${waitingRoomGrace})
     FROM renewed WHERE r.id = renewed.room_id AND r.status = 'waiting'`,
-    [roomId, actorId, connectionId, generation, presenceLeaseMs]);
+    [roomId, actorId, connectionId, generation, presenceLeaseMs, matchId ?? null]);
   });
 }
 

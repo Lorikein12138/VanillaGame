@@ -9,7 +9,7 @@ function ResultPanel({ data, error, personal }: { data?: Results; error?: string
     <Feedback error={error} />
     {!data && !error && <LoadingIndicator message="正在读取战绩…" />}
     {data?.results.length === 0 && <p className={personal ? 'list-empty' : undefined}>暂无对局记录。</p>}
-    {data && data.results.length > 0 && <ul className="results-list">
+    {data && data.results.length > 0 && <ul className="results-list" tabIndex={0} aria-label="对局记录">
       {data.results.map((result) => <li key={result.matchId}>
         <div><strong>{result.gameName}</strong><time dateTime={result.finishedAt}>{resultDateFormat.format(new Date(result.finishedAt))}</time></div>
         <span>{outcomeLabels[result.outcome]}</span>

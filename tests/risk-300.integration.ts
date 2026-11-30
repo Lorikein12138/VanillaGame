@@ -32,14 +32,14 @@ async function until<T>(get: () => Promise<T>, condition: (value: T) => boolean,
   assert.fail('The awaited server decision did not arrive');
 }
 
-async function configuredRoom(fixture: Fixture) {
+async function configuredRoom(fixture: Fixture, capacity = 2) {
   const admin = client(fixture.origin);
   assert.equal((await admin.request('/admin/auth/login', 'POST', fixtureAdmin)).status, 200);
   assert.equal((await admin.request(`/admin/games/${riskGame.id}`, 'PATCH', { enabled: true })).status, 200);
   const owner = client(fixture.origin);
   await owner.guest();
   const room = await snapshot(owner.request('/rooms', 'POST', {
-    gameId: riskGame.id, name: '险点练习', visibility: 'public', capacity: 2,
+    gameId: riskGame.id, name: '险点练习', visibility: 'public', capacity,
   }), 201);
   return { owner, room };
 }
@@ -205,4 +205,83 @@ test('an AI win for an absent guest is visible only to original members and is s
   await expectError(outsider.room(room), 401, 'SESSION_REQUIRED');
   await outsider.guest();
   await expectError(outsider.room(room), 404, 'ROOM_NOT_FOUND');
+});
+
+test('requested AI seats remain fixed across concurrent adds, capacity validation and removal', { timeout: 12_000 }, async (t) => {
+  const fixture = await startRoomFixture(false, 'registered');
+  t.after(() => fixture.close());
+  const { owner, room } = await configuredRoom(fixture, 4);
+  const friend = client(fixture.origin);
+  await friend.guest();
+  await snapshot(friend.request(`/rooms/${room.id}/join`, 'POST', {}));
+  await expectError(friend.action(room, { action: 'add-bot', seat: 4 }), 403, 'HOST_REQUIRED');
+  await expectError(owner.action(room, { action: 'add-bot', seat: 0 }), 400, 'INVALID_INPUT');
+  await expectError(owner.action(room, { action: 'add-bot', seat: 5 }), 400, 'INVALID_SEAT');
+
+  const attempts = await Promise.all(Array.from({ length: 2 }, () => owner.action(room, { action: 'add-bot', seat: 4 })));
+  assert.deepEqual(attempts.map(({ status }) => status).sort(), [200, 409]);
+  assert.equal((await attempts.find(({ status }) => status === 409)!.json()).code, 'SEAT_OCCUPIED');
+  const added = await attempts.find(({ ok }) => ok)!.json() as RoomView;
+  assert.deepEqual(added.members.map(({ seat }) => seat), [1, 2, 4]);
+  const bot = added.members.find(({ isBot }) => isBot)!;
+  await expectError(owner.action(room, { action: 'settings', name: room.name, visibility: room.visibility, capacity: 3 }), 400, 'INVALID_CAPACITY');
+  const removed = await snapshot(owner.action(room, { action: 'remove', playerId: bot.id }));
+  assert.deepEqual(removed.members.map(({ seat }) => seat), [1, 2]);
+  assert.equal((await fixture.pool.query('SELECT 1 FROM principals WHERE bot_room_id = $1', [room.id])).rowCount, 0);
+  const legacy = await snapshot(owner.action(room, { action: 'add-bot' }));
+  assert.deepEqual(legacy.members.map(({ seat }) => seat), [1, 2, 3]);
+});
+
+test('host exit leaves its chair to AI and the remaining player settles before returning to the lobby', { timeout: 16_000 }, async (t) => {
+  const fixture = await startRoomFixture(false, 'registered');
+  const streams: ReturnType<typeof openEvents>[] = [];
+  t.after(async () => {
+    await Promise.all(streams.map((stream) => stream.close()));
+    fixture.app.server.closeAllConnections();
+    await fixture.close();
+  });
+  const { owner, room } = await configuredRoom(fixture);
+  const friend = client(fixture.origin);
+  const player = await friend.guest();
+  await snapshot(friend.request(`/rooms/${room.id}/join`, 'POST', {}));
+  const ready = await snapshot(friend.action(room, { action: 'ready', ready: true }));
+  streams.push(openEvents(owner, ready), openEvents(friend, ready));
+  await Promise.all(streams.map((stream) => stream.open()));
+  const started = await snapshot(owner.action(ready, { action: 'start' }));
+  const { rows: [initial] } = await fixture.pool.query('SELECT state FROM matches WHERE room_id = $1', [room.id]);
+  initial.state.current = 0;
+  initial.state.players = [
+    { numbers: [5, 6, 7, 8], score: 0, roundPoints: 0, status: 'active', opened: true, shield: false, frozen: false },
+    { numbers: [8, 9, 10], score: 280, roundPoints: 0, status: 'active', opened: true, shield: false, frozen: false },
+  ];
+  await fixture.pool.query(`UPDATE matches SET state = $2, decision_actor_id = $3, decision_opened_at = clock_timestamp(),
+    decision_deadline_at = clock_timestamp() + interval '30 seconds' WHERE room_id = $1`,
+  [room.id, JSON.stringify(initial.state), room.viewerId]);
+  const path = `/rooms/${room.id}`;
+  const departure = { matchId: started.match!.id, presenceGeneration: started.viewerPresenceGeneration };
+  assert.deepEqual(await (await owner.request(path + '/exit-game', 'POST', departure)).json(), { left: true });
+  await expectError(owner.room(room), 409, 'MATCH_HOST_EXITED');
+  await expectError(owner.action(room, { ...move(started, { type: 'settle' }), ...departure }), 409, 'MATCH_SEAT_EXITED');
+  const continued = await until(() => snapshot(friend.room(room)), (frame) => clock(frame)?.actorId === player.id, 7);
+  assert.deepEqual(continued.members.map(({ id, seat }) => [id, seat]), [[room.viewerId, 1], [player.id, 2]]);
+  assert.equal(continued.members[0].online, false);
+  assert.equal(table(continued).seats[0].score, 30);
+  const finished = await snapshot(friend.action(continued, move(continued, { type: 'settle' })));
+  assert.equal(finished.match?.status, 'finished');
+  if (finished.match?.status !== 'finished') return;
+  assert.equal(finished.match.returnToLobby, true);
+  assert.equal(finished.match.result.outcome, 'win');
+  assert.deepEqual(finished.match.ending.participants.map(({ id, outcome }) => [id, outcome]), [[room.viewerId, 'loss'], [player.id, 'win']]);
+  assert.equal((await snapshot(friend.room(room))).match?.status, 'finished');
+  assert.deepEqual((await (await friend.request('/me/rooms')).json()).rooms.map(({ status }: { status: string }) => status), ['finished']);
+  const outsider = client(fixture.origin);
+  await outsider.guest();
+  await expectError(outsider.room(room), 404, 'ROOM_NOT_FOUND');
+  await expectError(outsider.request(`${path}/join`, 'POST', {}), 404, 'ROOM_NOT_FOUND');
+  assert.deepEqual(await (await friend.request(path + '/exit-game', 'POST', { matchId: departure.matchId })).json(), { left: true });
+  assert.deepEqual((await (await friend.request('/me/rooms')).json()).rooms, []);
+  assert.deepEqual((await fixture.pool.query(`SELECT r.status, m.cancelled_at, m.decision_actor_id, m.close_after_finish,
+    EXISTS (SELECT 1 FROM match_results result WHERE result.match_id = m.id) AS has_result
+    FROM rooms r JOIN matches m ON m.room_id = r.id WHERE r.id = $1`, [room.id])).rows,
+  [{ status: 'closed', cancelled_at: null, decision_actor_id: null, close_after_finish: true, has_result: true }]);
 });

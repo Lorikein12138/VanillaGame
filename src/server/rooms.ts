@@ -31,14 +31,14 @@ interface RoomRow {
 }
 
 interface RoomState extends RoomRow {
-  members: (RoomMember & { presenceGeneration: number })[];
+  members: (RoomMember & { presenceGeneration: number; exitedMatch?: boolean })[];
   match: MatchState | null;
 }
 
 type LockedRoom = RoomState & { waitingExpired: boolean };
 
 type Invite = { code: string; gameId: string; number: string } | { code: string };
-type Access = { kind: 'direct' | 'member' } | { kind: 'invite'; digest: string; scoped: boolean };
+type Access = { kind: 'direct' } | { kind: 'member'; allowClosedFinish?: boolean } | { kind: 'invite'; digest: string; scoped: boolean };
 type RoomAction =
   | { action: 'settings'; name: string; visibility: RoomVisibility; capacity: number }
   | { action: 'game-options'; expectedRulesRevision: number; options: unknown }
@@ -46,7 +46,8 @@ type RoomAction =
   | { action: 'ready'; ready: boolean; expectedRulesRevision?: number }
   | { action: 'start'; expectedRulesRevision?: number; waitingMatchId?: string }
   | { action: 'leave'; waitingMatchId?: string }
-  | { action: 'invite' | 'add-bot' }
+  | { action: 'invite' }
+  | { action: 'add-bot'; seat?: number }
   | MoveCommand;
 
 const noRoom = () => new HttpError(404, 'ROOM_NOT_FOUND', '没有可访问的房间。');
@@ -66,7 +67,7 @@ const requireCurrentRules = (room: RoomRow, expected: number | undefined) => {
 const memberList = `COALESCE((
   SELECT jsonb_agg(jsonb_build_object(
     'id', p.id, 'name', p.display_name, 'seat', m.seat, 'ready', m.ready,
-    'pendingReturn', m.pending_return, 'presenceGeneration', m.presence_generation,
+    'pendingReturn', m.pending_return, 'presenceGeneration', m.presence_generation, 'exitedMatch', m.exited_match,
     'isBot', p.bot_room_id IS NOT NULL, 'online', EXISTS (
       SELECT 1 FROM room_presence presence
       WHERE presence.room_id = r.id AND presence.principal_id = p.id AND presence.expires_at > statement_timestamp()
@@ -75,14 +76,22 @@ const memberList = `COALESCE((
   FROM room_members m JOIN principals p ON p.id = m.principal_id WHERE m.room_id = r.id
 ), '[]'::jsonb) AS members`;
 
-function roomView(room: RoomState, game: GameModule, generation: number, actorId: string, catalog: GameCatalog, binding?: MatchBinding): RoomView {
+function roomView(room: RoomState, game: GameModule, generation: number, actorId: string, catalog: GameCatalog,
+  binding?: MatchBinding, streaming = false,
+): RoomView {
   const match = room.match;
   const viewer = room.members.find(({ id }) => id === actorId);
-  const hostId = room.host_id ?? (match?.cancelledAt ? match.hostId : null);
+  const hostId = room.host_id ?? match?.hostId;
   if (!hostId || !viewer) throw noRoom();
+  if (match?.closeAfterFinish && !match.finish && !match.cancelledAt && actorId === match.hostId) {
+    throw new HttpError(409, 'MATCH_HOST_EXITED', '你已退出本局。其他玩家仍在继续游戏。');
+  }
   if (binding) {
     if (!match || match.id !== binding.matchId || (match.finish && !match.finish.seats[actorId])) throw matchChanged();
     if (!match.finish && !match.cancelledAt && binding.presenceGeneration !== viewer.presenceGeneration) throw seatExited();
+  } else if (streaming && viewer.exitedMatch && match && !match.finish && !match.cancelledAt) {
+    // A reconnecting wait-room stream must not obtain the replacement match binding.
+    throw seatExited();
   }
   const status = room.status === 'waiting' && !viewer.pendingReturn && !binding ? 'waiting' : 'started';
   const { definitions, values } = catalog.optionsFor(game);
@@ -151,8 +160,10 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
       (SELECT count(*)::integer FROM room_members WHERE room_id = r.id) AS occupied
       FROM rooms r JOIN game_settings g ON g.game_id = r.game_id
       WHERE r.game_id = $1 AND r.number = $2 AND ${roomNotExpired} AND (r.status <> 'closed' OR EXISTS (
-        SELECT 1 FROM matches m WHERE m.room_id = r.id AND m.cancelled_at IS NOT NULL
-      ))`, [gameId, number, actorId]);
+        SELECT 1 FROM matches m WHERE m.room_id = r.id AND (m.cancelled_at IS NOT NULL OR (m.close_after_finish AND m.finished_at IS NOT NULL))
+      )) AND NOT EXISTS (
+        SELECT 1 FROM matches m WHERE m.room_id = r.id AND m.host_id = $3 AND r.status = 'started' AND m.close_after_finish
+      )`, [gameId, number, actorId]);
     if (!room) throw noRoom();
     if (room.member) return { kind: 'member', roomId: room.id };
     const game = catalog.get(room.game_id, room.game_version);
@@ -162,12 +173,15 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
     } };
   }
 
-  async function read(id: string, principalId: string, priorGeneration?: number, binding?: MatchBinding) {
+  async function read(id: string, principalId: string, { priorGeneration, binding, streaming = false }: {
+    priorGeneration?: number; binding?: MatchBinding; streaming?: boolean;
+  } = {}) {
     const { rows: [room] } = await pool.query<RoomState & { enabled: boolean; disabled_generation: number }>(
       `SELECT r.*, g.enabled, g.disabled_generation, ${memberList}, ${matchSnapshot} FROM rooms r
         JOIN game_settings g ON g.game_id = r.game_id
         ${matchJoin}
-        WHERE r.id = $1 AND ${roomNotExpired} AND (r.status <> 'closed' OR m.cancelled_at IS NOT NULL) AND EXISTS (
+        WHERE r.id = $1 AND ${roomNotExpired} AND (r.status <> 'closed' OR m.cancelled_at IS NOT NULL
+          OR (m.close_after_finish AND m.finished_at IS NOT NULL)) AND EXISTS (
           SELECT 1 FROM room_members WHERE room_id = r.id AND principal_id = $2
         )`, [id, principalId],
     );
@@ -175,7 +189,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
     if (!room.enabled || (priorGeneration !== undefined && priorGeneration !== room.disabled_generation)) throw gameDisabled();
     const game = catalog.get(room.game_id, room.game_version);
     if (!game) throw versionUnavailable();
-    return roomView(room, game, room.disabled_generation, principalId, catalog, binding);
+    return roomView(room, game, room.disabled_generation, principalId, catalog, binding, streaming);
   }
 
   async function create(actor: Player, input: { gameId: string; name: string; visibility: RoomVisibility; capacity: number }) {
@@ -224,7 +238,9 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
       }
       throw invalidInvite();
     }
-    if (!room || room.status === 'closed' || room.waitingExpired) throw noRoom();
+    if (!room || room.waitingExpired) throw noRoom();
+    if (room.status === 'closed' && !(access.kind === 'member' && access.allowClosedFinish
+      && room.match?.closeAfterFinish && room.match.finish)) throw noRoom();
     if (access.kind === 'direct' && room.visibility === 'public') return;
     if (!member) throw noRoom();
   }
@@ -265,10 +281,12 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
 
   async function reviseAfterMove(client: PoolClient, room: RoomState, match: MatchState) {
     if (match.finish) {
+      if (match.closeAfterFinish) await closePlayedRoom(client, room);
       await client.query(`UPDATE room_members rm SET pending_return = true, ready = false FROM principals p
-        WHERE rm.room_id = $1 AND p.id = rm.principal_id AND p.bot_room_id IS NULL`, [room.id]);
+        WHERE rm.room_id = $1 AND p.id = rm.principal_id AND p.bot_room_id IS NULL
+          AND (NOT $2::boolean OR NOT rm.exited_match)`, [room.id, match.closeAfterFinish]);
       for (const member of room.members) {
-        if (member.isBot) continue;
+        if (member.isBot || (match.closeAfterFinish && member.exitedMatch)) continue;
         member.pendingReturn = true;
         member.ready = false;
       }
@@ -276,11 +294,14 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
     await revise(client, room);
   }
 
-  async function takeSeat(client: PoolClient, room: RoomState, actor: Pick<Player, 'id' | 'displayName'>, isBot = false) {
+  async function takeSeat(client: PoolClient, room: RoomState, actor: Pick<Player, 'id' | 'displayName'>, isBot = false, requestedSeat?: number) {
     requireWaiting(room);
-    if (room.members.length >= room.capacity) throw roomFull();
     const used = new Set(room.members.map((member) => member.seat));
-    let seat = 1;
+    let seat = requestedSeat ?? 1;
+    if (requestedSeat !== undefined) {
+      if (requestedSeat > room.capacity) throw new HttpError(400, 'INVALID_SEAT', '请选择房间内的有效座位。');
+      if (used.has(requestedSeat)) throw new HttpError(409, 'SEAT_OCCUPIED', '该座位已有人入座，请选择其他空位。');
+    } else if (room.members.length >= room.capacity) throw roomFull();
     while (used.has(seat)) seat++;
     await client.query('INSERT INTO room_members (room_id, principal_id, seat, ready) VALUES ($1, $2, $3, $4)', [room.id, actor.id, seat, isBot]);
     if (!isBot) await client.query(`UPDATE rooms SET waiting_idle_deadline_at =
@@ -385,18 +406,11 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
     if (room.members.some(({ seat, pendingReturn }) => pendingReturn && seat > input.capacity)) {
       throw new HttpError(409, 'PLAYERS_RETURNING', '请等待上一局玩家返回后再调整其座位。');
     }
+    if (room.members.some(({ seat }) => seat > input.capacity)) {
+      throw new HttpError(400, 'INVALID_CAPACITY', '请先腾出超出新座位数的已占座位。');
+    }
     if (room.name === input.name && room.visibility === input.visibility && room.capacity === input.capacity) return;
     const capacityChanged = room.capacity !== input.capacity;
-    const used = new Set(room.members.map((member) => member.seat));
-    let seat = 1;
-    for (const member of room.members) {
-      if (member.seat <= input.capacity) continue;
-      while (used.has(seat)) seat++;
-      await client.query('UPDATE room_members SET seat = $3 WHERE room_id = $1 AND principal_id = $2', [room.id, member.id, seat]);
-      member.seat = seat;
-      used.add(seat);
-    }
-    room.members.sort((first, second) => first.seat - second.seat);
     await client.query(`UPDATE rooms SET name = $2, visibility = $3, capacity = $4,
       invitation_digest = CASE WHEN visibility = $3 THEN invitation_digest END WHERE id = $1`,
       [room.id, input.name, input.visibility, input.capacity]);
@@ -405,15 +419,23 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
   }
 
   async function command(actor: Player, id: string, input: RoomAction) {
-    return withRoom(actor, id, { kind: 'member' }, async (client, room, game, generation) => {
+    return withRoom(actor, id, { kind: 'member', allowClosedFinish: input.action === 'move' }, async (client, room, game, generation) => {
       const viewer = room.members.find(({ id }) => id === actor.id)!;
       if (input.action === 'move') {
         const match = room.match;
         requireMatch(match);
         if (input.matchId && input.matchId !== match.id) throw matchChanged();
         if ((input.presenceGeneration ?? 0) !== viewer.presenceGeneration) throw seatExited();
+        if (!match.finish && match.closeAfterFinish && actor.id === match.hostId) throw seatExited();
+        if (!match.finish && viewer.exitedMatch && input.matchId !== match.id) throw seatExited();
         const changed = await moveMatch(client, match, game, lockedSeats(room), actor.id, room.revision, input);
-        if (changed) await reviseAfterMove(client, room, match);
+        if (changed) {
+          if (viewer.exitedMatch) {
+            await client.query('UPDATE room_members SET exited_match = false WHERE room_id = $1 AND principal_id = $2', [id, actor.id]);
+            viewer.exitedMatch = false;
+          }
+          await reviseAfterMove(client, room, match);
+        }
         return roomView(room, game, generation, actor.id, catalog);
       }
       if (viewer.pendingReturn) throw new HttpError(409, 'MATCH_RETURN_REQUIRED', '请先从上一局返回房间。');
@@ -442,6 +464,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
             }
           }
           await discardFinishedMatch(client, room);
+          await client.query('UPDATE room_members SET exited_match = false WHERE room_id = $1 AND exited_match', [id]);
           room.match = await startMatch(client, room.id, actor.id, game, lockedSeats(room), options);
           await client.query(`UPDATE rooms SET status = 'started', invitation_digest = NULL,
             game_options = COALESCE(game_options, $2::jsonb) WHERE id = $1`, [id, JSON.stringify(options)]);
@@ -505,14 +528,13 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
         }
         case 'add-bot': {
           if (!game.automation) throw new HttpError(409, 'BOTS_UNAVAILABLE', '此游戏暂不支持 AI 座位。');
-          if (room.members.length >= room.capacity) throw roomFull();
           const botId = randomUUID();
           let index = 1;
           while (room.members.some(({ name }) => name === `AI ${index}`)) index++;
           const displayName = `AI ${index}`;
           await client.query(`INSERT INTO principals (id, kind, display_name, results_public, bot_room_id)
             VALUES ($1, 'guest', $2, false, $3)`, [botId, displayName, room.id]);
-          await takeSeat(client, room, { id: botId, displayName }, true);
+          await takeSeat(client, room, { id: botId, displayName }, true, input.seat);
           break;
         }
         case 'invite': {
@@ -534,37 +556,50 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
       SELECT 1 FROM room_members rm WHERE rm.room_id = $1 AND rm.principal_id = p.id)`, [room.id]);
   }
 
+  async function closePlayedRoom(client: PoolClient, room: RoomState) {
+    await client.query("UPDATE rooms SET status = 'closed', host_id = NULL, invitation_digest = NULL WHERE id = $1", [room.id]);
+    await client.query('DELETE FROM room_presence WHERE room_id = $1', [room.id]);
+    room.status = 'closed';
+    room.host_id = null;
+    for (const member of room.members) member.online = false;
+  }
+
   async function exitGame(actor: Player, id: string, matchId: string, presenceGeneration?: number) {
-    return withRoom(actor, id, { kind: 'member' }, async (client, room, game, generation) => {
+    return withRoom(actor, id, { kind: 'member', allowClosedFinish: true }, async (client, room, game, generation) => {
       const match = room.match;
       if (!match || match.id !== matchId) throw matchChanged();
+      const viewer = room.members.find(({ id }) => id === actor.id)!;
+      if (presenceGeneration !== undefined && presenceGeneration !== viewer.presenceGeneration) return { left: true as const };
       if (match.finish) {
         if (!match.finish.seats[actor.id]) throw matchChanged();
-        const viewer = room.members.find(({ id }) => id === actor.id)!;
         if (viewer.pendingReturn) {
-          await client.query('UPDATE room_members SET pending_return = false WHERE room_id = $1 AND principal_id = $2', [id, actor.id]);
+          await client.query(`UPDATE room_members SET pending_return = false, exited_match = false
+            WHERE room_id = $1 AND principal_id = $2`, [id, actor.id]);
           viewer.pendingReturn = false;
-          if (room.status !== 'waiting') await client.query(`UPDATE rooms SET status = 'waiting',
-            waiting_idle_deadline_at = GREATEST(clock_timestamp(), (
+          if (!match.closeAfterFinish && room.status !== 'waiting') {
+            await client.query(`UPDATE rooms SET status = 'waiting', waiting_idle_deadline_at = GREATEST(clock_timestamp(), (
               SELECT max(expires_at) FROM room_presence WHERE room_id = $1
             )) + ${waitingRoomGrace} WHERE id = $1`, [id]);
-          room.status = 'waiting';
+            room.status = 'waiting';
+          }
           await revise(client, room);
         }
-        return roomView(room, game, generation, actor.id, catalog);
+        return match.closeAfterFinish ? { left: true as const } : roomView(room, game, generation, actor.id, catalog);
       }
       if (room.status !== 'started') throw matchChanged();
-      if (actor.id === room.host_id) {
+      if ((presenceGeneration ?? 0) !== viewer.presenceGeneration || viewer.exitedMatch) return { left: true as const };
+      await client.query(`UPDATE room_members SET presence_generation = presence_generation + 1, exited_match = true
+        WHERE room_id = $1 AND principal_id = $2`, [id, actor.id]);
+      await client.query('DELETE FROM room_presence WHERE room_id = $1 AND principal_id = $2', [id, actor.id]);
+      viewer.exitedMatch = true;
+      if (actor.id === match.hostId) {
+        await client.query('UPDATE matches SET close_after_finish = true WHERE id = $1', [matchId]);
+        match.closeAfterFinish = true;
+      }
+      if (match.closeAfterFinish && !room.members.some((member) => !member.isBot && !member.exitedMatch)) {
         await client.query(`UPDATE matches SET cancelled_at = clock_timestamp(),
           decision_actor_id = NULL, decision_opened_at = NULL, decision_deadline_at = NULL, bot_execute_at = NULL WHERE id = $1`, [matchId]);
-        await client.query("UPDATE rooms SET status = 'closed', host_id = NULL, invitation_digest = NULL WHERE id = $1", [id]);
-        await client.query('DELETE FROM room_presence WHERE room_id = $1', [id]);
-      } else {
-        const viewer = room.members.find(({ id }) => id === actor.id)!;
-        if ((presenceGeneration ?? 0) !== viewer.presenceGeneration) return { left: true as const };
-        await client.query(`UPDATE room_members SET presence_generation = presence_generation + 1
-          WHERE room_id = $1 AND principal_id = $2`, [id, actor.id]);
-        await client.query('DELETE FROM room_presence WHERE room_id = $1 AND principal_id = $2', [id, actor.id]);
+        await closePlayedRoom(client, room);
       }
       await revise(client, room);
       return { left: true as const };
@@ -574,14 +609,18 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
   async function myRooms(actorId: string, cursor: string | null): Promise<MyRoomsPage> {
     const pageSize = 20;
     const { rows } = await pool.query<Pick<RoomRow, 'id' | 'number' | 'name' | 'game_id' | 'game_version'> & {
-      status: 'waiting' | 'started'; enabled: boolean;
+      status: 'waiting' | 'started' | 'finished'; enabled: boolean;
     }>(`SELECT r.id, r.number, r.name, r.game_id, r.game_version,
-        CASE WHEN rm.pending_return THEN 'started' ELSE r.status END AS status, g.enabled
+        CASE WHEN r.status = 'closed' THEN 'finished' WHEN rm.pending_return THEN 'started' ELSE r.status END AS status, g.enabled
       FROM room_members rm
       JOIN rooms r ON r.id = rm.room_id
       JOIN game_settings g ON g.game_id = r.game_id
       WHERE rm.principal_id = $1 AND ($2::uuid IS NULL OR rm.room_id < $2::uuid)
-        AND r.status IN ('waiting', 'started') AND ${roomNotExpired}
+        AND (r.status IN ('waiting', 'started') OR (r.status = 'closed' AND rm.pending_return AND EXISTS (
+          SELECT 1 FROM matches m WHERE m.room_id = r.id AND m.close_after_finish AND m.finished_at IS NOT NULL
+        ))) AND ${roomNotExpired} AND NOT EXISTS (
+          SELECT 1 FROM matches m WHERE m.room_id = r.id AND m.host_id = $1 AND r.status = 'started' AND m.close_after_finish
+        )
       ORDER BY rm.room_id DESC
       LIMIT $3`, [actorId, cursor, pageSize + 1]);
     return {
@@ -590,7 +629,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
         const game = catalog.get(row.game_id, row.game_version);
         return {
           roomId: row.id, roomNumber: row.number, roomName: row.name, gameId: row.game_id, gameName: game?.summary.name ?? row.game_id,
-          gameVersion: row.game_version, status: row.status === 'waiting' ? 'waiting' : 'active',
+          gameVersion: row.game_version, status: row.status === 'started' ? 'active' : row.status,
           availability: !row.enabled ? 'disabled' : game ? 'available' : 'version-unavailable',
         };
       }),

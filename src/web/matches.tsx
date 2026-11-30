@@ -1,12 +1,10 @@
-import { useRef, useState } from 'react';
-import type { ComponentType } from 'react';
-import { createPortal } from 'react-dom';
+import { lazy, Suspense, useRef, useState } from 'react';
 import type { GameView, JsonValue, MatchDecision, RoomView } from '../shared/platform.ts';
 import { riskGame } from '../shared/risk-300.ts';
 import { ApiError, api, useTask } from './api.ts';
 import { CardActions, CardPlay } from './card-play.tsx';
-import { Feedback, focusSection } from './components.tsx';
-import { RiskPanel, RiskRound, RiskScores } from './risk-300.tsx';
+import { Feedback, focusSection, LoadingIndicator } from './components.tsx';
+import type { RiskMotionBatch } from './risk-notices.ts';
 import { matchQuery } from './routes.ts';
 
 export interface GamePanelProps {
@@ -19,22 +17,14 @@ export interface GamePanelProps {
   receivedAt: number;
 }
 
-const gamePanels: readonly {
-  gameId: string;
-  version: string;
-  panel: ComponentType<GamePanelProps>;
-  round: ComponentType<GamePanelProps>;
-  scores: ComponentType<GamePanelProps>;
-}[] = [
-  { gameId: riskGame.id, version: riskGame.version, panel: RiskPanel, round: RiskRound, scores: RiskScores },
-];
+const RiskPresentation = lazy(() => import('./risk-300.tsx').then((module) => ({ default: module.RiskPresentation })));
 
-function gamePanelFor(game: RoomView['game']) {
-  return gamePanels.find(({ gameId, version }) => gameId === game.id && version === game.version);
+function isRiskGame(game: RoomView['game']) {
+  return game.id === riskGame.id && game.version === riskGame.version;
 }
 
 export function hasGameInformation(room: RoomView) {
-  return !!room.match && !!gamePanelFor(room.game);
+  return !!room.match && isRiskGame(room.game);
 }
 
 function DefaultGamePanel({ view, revision, submit, busy }: GamePanelProps) {
@@ -119,21 +109,21 @@ function useMatchCommand<Command extends VersionedCommand, Response>(
   };
 }
 
-export function MatchPanel({ room, match, receivedAt, update, roundTarget, scoresTarget }: {
+export function MatchPanel({ room, match, receivedAt, update, roundTarget, scoresTarget, motion }: {
   room: RoomView;
   match: Extract<RoomView['match'], { status: 'active' }>;
   receivedAt: number;
   update(snapshot: RoomView): void;
   roundTarget: HTMLElement | null;
   scoresTarget: HTMLElement | null;
+  motion?: RiskMotionBatch;
 }) {
   const task = useMatchCommand<PendingMove, RoomView>(room, update, update);
   function submit(move: JsonValue) {
     task.submit({ action: 'move', matchId: match.id, presenceGeneration: room.viewerPresenceGeneration, move });
   }
 
-  const presentation = gamePanelFor(room.game);
-  const GamePanel = presentation?.panel ?? DefaultGamePanel;
+  const presentation = isRiskGame(room.game);
   const props = {
     view: match.view, revision: room.revision, room, receivedAt, decision: match.decision,
     submit, busy: task.busy || !!task.pending,
@@ -142,16 +132,16 @@ export function MatchPanel({ room, match, receivedAt, update, roundTarget, score
     <div className="room-table">
       <section className={presentation ? 'match-panel game-match-panel' : 'panel listing match-panel'}
         id="game-table" tabIndex={-1} aria-labelledby="match-heading">
-        <header className={presentation ? 'risk-visually-hidden' : 'match-heading'}>
+        <header className={presentation ? 'loading-text' : 'match-heading'}>
           <h2 id="match-heading">对局</h2>
           {!presentation && <button className="soft-button match-information-link" type="button" onClick={() => focusSection('room-information')}>房间信息</button>}
         </header>
         <Feedback error={task.error} />
-        <GamePanel {...props} />
+        {presentation ? <Suspense fallback={<LoadingIndicator message="正在加载牌桌…" />}>
+          <RiskPresentation {...props} roundTarget={roundTarget} scoresTarget={scoresTarget} motion={motion} />
+        </Suspense> : <DefaultGamePanel {...props} />}
         {task.pending && !task.busy && <button className="soft-button match-retry" type="button" onClick={task.retry}>重试操作</button>}
       </section>
     </div>
-    {presentation && roundTarget && createPortal(<presentation.round {...props} />, roundTarget)}
-    {presentation && scoresTarget && createPortal(<presentation.scores {...props} />, scoresTarget)}
   </>;
 }

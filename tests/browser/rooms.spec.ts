@@ -136,8 +136,11 @@ test('two sessions match, prepare, lock seats and exit on administrator disable'
     await expect(exited).toBeVisible();
     await otherGuestTab.reload();
     await expect(exited).toBeVisible();
+    await otherGuestTab.evaluate(() => { document.body.dataset.reentryDocument = 'original'; });
     await exited.getByRole('link', { name: '重新进入' }).click();
     await expect(otherGuestTab.getByRole('button', { name: '退出游戏' })).toBeVisible();
+    await expect(otherGuestTab.locator('body')).toHaveAttribute('data-reentry-document', 'original');
+    await expect(exited).toHaveCount(0);
     await otherGuestTab.close();
     await guest.getByRole('navigation').getByRole('link', { name: '对局', exact: true }).click();
     const activeRooms = guest.getByRole('region', { name: '我的房间' });
@@ -617,7 +620,9 @@ test('retries the next room page without losing the rooms already loaded', async
   const firstPage = await rows.getByText(/^找回分页 /).allTextContents();
   await rooms.getByRole('button', { name: '加载更多' }).click();
   try {
-    await expect(rooms.getByRole('button', { name: '正在加载…' })).toBeDisabled();
+    const loadMore = rooms.getByRole('button', { name: '加载更多' });
+    await expect(loadMore).toBeDisabled();
+    await expect(loadMore.locator('.loading-glyph')).toBeVisible();
     await expect(rows).toHaveCount(20);
   } finally {
     releaseFailure();

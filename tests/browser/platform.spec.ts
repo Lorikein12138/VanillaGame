@@ -157,7 +157,9 @@ test('serializes a pending guest request and account login across tabs', async (
     await page.goto(fixture.origin);
     await requested.promise;
     await login.goto(fixture.origin + '/login');
-    await expect(login.getByText('正在读取会话…')).toBeVisible();
+    const waiting = login.getByRole('status').filter({ hasText: '正在读取会话…' });
+    await expect(waiting.locator('.loading-glyph')).toBeVisible();
+    await expect(waiting.getByText('正在读取会话…')).toHaveCSS('clip-path', 'inset(50%)');
     await expect(login.getByRole('button', { name: '登录', exact: true })).toHaveCount(0);
     release.resolve();
     await login.getByRole('textbox', { name: '邮箱' }).fill(fixturePlayer.email);

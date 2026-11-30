@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import type { Player } from '../shared/platform.ts';
 import { ApiError, errorText, field } from './api.ts';
 import { AuthPage } from './auth-page.tsx';
-import { Feedback } from './components.tsx';
+import { Feedback, LoadingButton } from './components.tsx';
 import { currentPageGuard, navigate, useLocation } from './navigation.ts';
 import { checkEntrySession, parseInvite, resolveRoom } from './room-entry.ts';
 import type { JoinedRoom } from './room-entry.ts';
@@ -153,10 +153,9 @@ export function InviteDialog({ gameId, player, entry, compatibilityHref }: {
             <input name="number" maxLength={16} autoComplete="off" spellCheck={false} />
             <span className="field-help">使用六位邀请码时填写房间号。</span>
           </label>}
-          <button className="primary" type="submit" disabled={!player}>加入房间</button>
+          <LoadingButton className="primary" type="submit" disabled={!player} pending={entry.busy === 'invite'} progress="正在加入房间…">加入房间</LoadingButton>
         </fieldset>
       </form>
-      {entry.busy === 'invite' && <p role="status">正在加入房间…</p>}
       {!entry.busy && entry.showLogin('invite')}
     </dialog>
   </>;

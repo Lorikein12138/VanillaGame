@@ -2,7 +2,7 @@ import { useId } from 'react';
 import type { FormEvent } from 'react';
 import type { FeedbackContent } from './api.ts';
 import type { GameOptionDefinition, GameOptions, GameOptionValues } from '../shared/platform.ts';
-import { Dropdown, Feedback } from './components.tsx';
+import { Dropdown, Feedback, LoadingIndicator } from './components.tsx';
 
 function OptionField({ definition, value, onChange }: {
   definition: GameOptionDefinition;
@@ -67,7 +67,7 @@ export function GameOptionsEditor({ definitions, values, busy, saving, dirty, st
         {definitions.map((definition) => <OptionField key={definition.key} definition={definition}
           value={values[definition.key]} onChange={(value) => onChange(definition.key, value)} />)}
         <Feedback error={error} notice={!dirty && !saving ? notice : undefined} />
-        {saving ? <p className="description" role="status">正在保存游戏设置…</p>
+        {saving ? <LoadingIndicator message="正在保存游戏设置…" inline />
           : dirty && <p className="description" role="status">{stale ? '房间规则已更新，请载入当前设置后再编辑。' : '游戏设置有未保存的更改。'}</p>}
         <div className="room-actions">
           <button className="primary" type="submit" disabled={!dirty || stale}>保存游戏设置</button>

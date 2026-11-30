@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { ComponentPropsWithoutRef, KeyboardEvent, ReactNode } from 'react';
 import type { FeedbackContent } from './api.ts';
 import { useNoticeSource } from './notices.tsx';
 
@@ -18,6 +18,28 @@ export function Feedback({ error, notice }: { error?: FeedbackContent; notice?: 
     if (notice) push('success', typeof notice === 'string' ? notice : notice.text);
   }, [notice, push]);
   return null;
+}
+
+export function LoadingGlyph({ active = true }: { active?: boolean }) {
+  return <span className="loading-glyph" data-inactive={!active || undefined} aria-hidden="true" />;
+}
+
+export function LoadingIndicator({ message, className = '', inline }: { message: string; className?: string; inline?: boolean }) {
+  return <span role="status" className={`loading-indicator ${className}`} data-inline={inline || undefined}>
+    <LoadingGlyph />
+    <span className="loading-text">{message}</span>
+  </span>;
+}
+
+export function LoadingButton({ pending, progress, children, className, ...props }: ComponentPropsWithoutRef<'button'> & {
+  pending: boolean; progress: string;
+}) {
+  return <>
+    <button {...props} className={`${className ?? ''} loading-button`}>
+      {children}<LoadingGlyph active={pending} />
+    </button>
+    <span className="loading-text" aria-live="polite" aria-atomic="true">{pending ? progress : ''}</span>
+  </>;
 }
 
 export function Page({ title, intro, children, backHref = '/', backLabel = '主页', workbench, titleAction }: {

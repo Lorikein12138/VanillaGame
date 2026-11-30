@@ -128,6 +128,88 @@ button.risk-deck:not(:disabled):hover { filter: brightness(1.18); }
 }
 .risk-settle { padding-inline: 7px; min-width: 44px; white-space: nowrap; }
 
+.risk-motion { position: fixed; inset: 0; z-index: 3; overflow: hidden; pointer-events: none; }
+.risk-motion-flight, .risk-motion-mark, .risk-motion-reveal { position: absolute; }
+.risk-motion-reveal {
+  border: 1px solid #ccb880;
+  border-radius: 7px;
+  background: #243326;
+  animation: risk-reveal-cover 520ms linear both;
+}
+@keyframes risk-reveal-cover { 0%, 62% { opacity: 1; } 70%, 100% { opacity: 0; } }
+.risk-motion-flight {
+  perspective: 420px;
+  animation: risk-card-flight 520ms cubic-bezier(.24, .58, .32, 1) both;
+}
+.risk-motion-turn {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  animation: risk-card-flip 520ms ease-in-out both;
+}
+.risk-motion-turn img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border: 1px solid #ccb880;
+  border-radius: 7px;
+  box-shadow: 0 5px 12px #141e1459;
+  backface-visibility: hidden;
+}
+.risk-motion-turn img + img { transform: rotateY(180deg); }
+@keyframes risk-card-flight {
+  0% { transform: translate(var(--from-x), var(--from-y)); }
+  34%, 68% { transform: translate(0, 0); opacity: 1; }
+  100% { transform: translate(var(--to-x), var(--to-y)) scale(var(--to-size)); opacity: 0; }
+}
+@keyframes risk-card-flip {
+  0%, 34% { transform: rotateY(0); }
+  65%, 100% { transform: rotateY(180deg); }
+}
+
+.risk-motion-mark {
+  --motion-tone: #bb5945;
+  --motion-wash: #a8472938;
+  display: flex;
+  justify-content: end;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 9px;
+  outline: 2px solid var(--motion-tone);
+  outline-offset: -2px;
+  background: var(--motion-wash);
+  opacity: 0;
+  animation: risk-target-pulse 480ms ease-out both;
+}
+.risk-motion-mark img { width: auto; max-width: 27px; max-height: min(90%, 42px); border-radius: 4px; }
+.risk-motion-mark strong { padding: 1px 6px; border-radius: 4px; background: var(--paper); color: var(--success); }
+.risk-motion-mark[data-risk-effect='frozen'] { --motion-tone: #588fa8; --motion-wash: #91d2e65c; }
+.risk-motion-mark[data-risk-effect='settlement'] { --motion-tone: #668658; --motion-wash: #8baf6350; }
+.risk-motion-mark[data-risk-effect='protected'] { --motion-tone: #d1a03b; --motion-wash: #f7ce5d50; }
+.risk-motion-mark[data-risk-effect='busted'] { --motion-tone: #a4493a; --motion-wash: #8d2e2c67; }
+.risk-motion-mark[data-risk-effect='protected'], .risk-motion-mark[data-risk-effect='busted'] {
+  animation-duration: 270ms;
+  animation-delay: 250ms;
+}
+.risk-motion-mark[data-risk-effect='bombed'] { animation-name: risk-target-impact; }
+.risk-motion-mark[data-risk-effect='settlement'] img { animation: risk-score-slip 440ms ease-out both; }
+@keyframes risk-target-pulse { 0%, 100% { opacity: 0; } 26%, 56% { opacity: 1; } }
+@keyframes risk-target-impact {
+  0% { opacity: 0; transform: scale(.96); }
+  22% { opacity: 1; transform: scale(1.02); }
+  60% { opacity: .8; }
+  100% { opacity: 0; transform: scale(1); }
+}
+@keyframes risk-score-slip { from { transform: translate(-14px, -9px); } }
+@media (prefers-reduced-motion: reduce) {
+  .risk-motion { display: none; }
+}
+
 .risk-hand-seat {
   display: grid;
   gap: 6px;

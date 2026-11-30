@@ -1,6 +1,6 @@
 import type { GameSummary } from '../shared/platform.ts';
 import { useQuery } from './api.ts';
-import { Feedback, Page } from './components.tsx';
+import { Feedback, LoadingIndicator, Page } from './components.tsx';
 import { gameCover } from './game-art.ts';
 import { gameUrl } from './routes.ts';
 import { NavIcon } from './nav-icon.tsx';
@@ -10,7 +10,7 @@ export function GameDirectory() {
   const available = games.data?.games.filter((game) => game.default) ?? [];
   return <Page title="主页" workbench>
     <Feedback error={games.error} />
-    {!games.data && !games.error && <p role="status">正在加载游戏目录…</p>}
+    {!games.data && !games.error && <LoadingIndicator message="正在加载游戏目录…" />}
     {games.data && available.length === 0 && <p>还没有开放的游戏。</p>}
     {available.length > 0 && <ul className="game-directory">
       {available.map((game) => {

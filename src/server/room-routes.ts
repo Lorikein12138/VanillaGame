@@ -4,12 +4,13 @@ import { setTimeout } from 'node:timers/promises';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { z } from 'zod';
+import { validRoomName } from '../shared/platform.ts';
 import type { JsonValue } from '../shared/platform.ts';
 import type { Auth } from './auth.ts';
 import type { GameCatalog } from './games.ts';
 import { createRoomService } from './rooms.ts';
 import { acquirePresence, clearPresence, releasePresence, waitingDecisions } from './room-automation.ts';
-import { displayName, empty, HttpError, maxRulesRevision, parse, token } from './schemas.ts';
+import { empty, HttpError, maxRulesRevision, parse, token } from './schemas.ts';
 
 const roomId = z.uuid();
 const gameId = z.string().max(120).regex(/^[a-z0-9][a-z0-9-]*$/);
@@ -18,7 +19,7 @@ const roomAddress = { gameId, number: roomNumber };
 const roomInvite = z.union([z.strictObject({ code: token }),
   z.strictObject({ ...roomAddress, code: z.string().regex(/^[A-Z0-9]{6}$/) })]);
 const settings = {
-  name: displayName,
+  name: z.string().trim().refine(validRoomName),
   visibility: z.enum(['public', 'private']),
   capacity: z.number().int().positive(),
 };
@@ -64,7 +65,8 @@ const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('ready'), ready: z.boolean(), expectedRulesRevision: expectedRulesRevision.optional() }),
   z.strictObject({ action: z.literal('start'), expectedRulesRevision: expectedRulesRevision.optional(), waitingMatchId: roomId.optional() }),
   z.strictObject({ action: z.literal('leave'), waitingMatchId: roomId.optional() }),
-  z.strictObject({ action: z.enum(['invite', 'add-bot']) }),
+  z.strictObject({ action: z.literal('invite') }),
+  z.strictObject({ action: z.literal('add-bot'), seat: z.number().int().positive().optional() }),
   z.strictObject({
     action: z.literal('move'),
     ...versionedCommand,
@@ -183,7 +185,7 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
 
   app.get<{ Params: { id: string } }>('/api/rooms/:id', async (request) => {
     const actor = await auth.requirePlayer(request);
-    return rooms.read(parse(roomId, request.params.id), actor.id, undefined, parse(optionalBinding, request.query));
+    return rooms.read(parse(roomId, request.params.id), actor.id, { binding: parse(optionalBinding, request.query) });
   });
 
   app.post<{ Params: { id: string } }>('/api/rooms/:id/actions', async (request) => {
@@ -228,14 +230,17 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
           // Register each wait before the personalized read so a concurrent commit cannot be missed.
           changed = new AbortController();
           const actor = await auth.requirePlayer(request);
-          let room = await rooms.read(id, actor.id, observedGeneration, binding);
+          let room = await rooms.read(id, actor.id, { priorGeneration: observedGeneration, binding, streaming: true });
           observedGeneration = room.generation;
           presenceGeneration ??= room.viewerPresenceGeneration;
-          if ((room.status === 'waiting' || room.waitingMatchId || room.supportsBots) && room.match?.status !== 'cancelled'
+          if ((room.status === 'waiting' || room.waitingMatchId || room.match?.status === 'active' || room.supportsBots)
+            && room.match?.status !== 'cancelled' && !(room.match?.status === 'finished' && room.match.returnToLobby)
             && presenceGeneration === room.viewerPresenceGeneration && Date.now() - lastPresence >= 2400) {
             lastPresence = Date.now();
-            await acquirePresence(pool, id, actor.id, connectionId, presenceGeneration);
-            if (room.supportsBots) room = await rooms.read(id, actor.id, observedGeneration, binding);
+            await acquirePresence(pool, id, actor.id, connectionId, presenceGeneration, binding?.matchId);
+            if (room.supportsBots || room.match?.status === 'active') {
+              room = await rooms.read(id, actor.id, { priorGeneration: observedGeneration, binding, streaming: true });
+            }
           }
           const match = room.match;
           const decision = match?.status === 'active' ? match.decision : undefined;

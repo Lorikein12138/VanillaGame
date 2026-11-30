@@ -172,34 +172,54 @@ test('three seats return one at a time, keep their results and start again in th
   assert.equal((await fixture.pool.query('SELECT 1 FROM match_commands WHERE match_id = $1', [frame.match?.id])).rowCount, 0);
 });
 
-test('waiting host departure transfers the room and the new host can cancel an active game', { timeout: 25_000 }, async (t) => {
+test('waiting host departure transfers the room and an active game cancels when the last human exits', { timeout: 25_000 }, async (t) => {
   const fixture = await startRoomFixture();
   const stop = new AbortController();
   t.after(async () => { stop.abort(); fixture.app.server.closeAllConnections(); await fixture.close(); });
   const { owner, visitor, outsider: third, visitorPlayer, outsiderPlayer } = await setupClients(fixture.origin);
+  const fourth = client(fixture.origin);
+  const fourthPlayer = await fourth.guest();
   const room = await snapshot(owner.request('/rooms', 'POST', {
-    gameId: fixtureGame.id, name: '转让验收', visibility: 'public', capacity: 3,
+    gameId: fixtureGame.id, name: '转让验收', visibility: 'public', capacity: 4,
   }), 201);
-  for (const member of [visitor, third]) {
+  const remaining = [{ id: visitorPlayer.id, member: visitor }, { id: outsiderPlayer.id, member: third }, { id: fourthPlayer.id, member: fourth }];
+  for (const { member } of remaining) {
     await snapshot(member.request(`/rooms/${room.id}/join`, 'POST', {}));
     await snapshot(member.action(room, { action: 'ready', ready: true }));
   }
   assert.equal((await owner.action(room, { action: 'leave' })).status, 200);
   const next = await snapshot(visitor.room(room));
-  assert.ok([visitorPlayer.id, outsiderPlayer.id].includes(next.hostId));
-  const successor = next.hostId === visitorPlayer.id ? visitor : third;
-  const friend = successor === visitor ? third : visitor;
-  assert.deepEqual(next.members.map(({ seat }) => seat), [2, 3]);
+  const successor = remaining.find(({ id }) => id === next.hostId)?.member;
+  assert.ok(successor);
+  const [{ member: retired, id: retiredId }, { member: friend }] = remaining.filter(({ id }) => id !== next.hostId);
+  assert.deepEqual(next.members.map(({ seat }) => seat), [2, 3, 4]);
+  const waiting = retired.events(room.id, room.generation, stop.signal);
+  assert.equal((await waiting.next()).value?.data.status, 'waiting');
+  await waiting.return(undefined);
   const active = await snapshot(successor.action(room, { action: 'start' }));
   const stream = friend.events(room.id, room.generation, stop.signal);
   assert.equal((await stream.next()).value?.data.match?.status, 'active');
+  assert.deepEqual(await (await exitGame(retired, active)).json(), { left: true });
+  assert.equal((await stream.next()).value?.data.match?.status, 'active');
+  const retried = retired.events(room.id, room.generation, stop.signal);
+  const terminal = (await retried.next()).value;
+  assert.equal(terminal?.event, 'terminal');
+  assert.equal(terminal?.data.code, 'MATCH_SEAT_EXITED');
+  await retried.return(undefined);
+  assert.deepEqual((await fixture.pool.query(`SELECT rm.exited_match, EXISTS (
+    SELECT 1 FROM room_presence p WHERE p.room_id = rm.room_id AND p.principal_id = rm.principal_id
+  ) AS has_lease FROM room_members rm WHERE rm.room_id = $1 AND rm.principal_id = $2`, [room.id, retiredId])).rows,
+  [{ exited_match: true, has_lease: false }]);
   assert.deepEqual(await (await exitGame(successor, active)).json(), { left: true });
+  assert.equal((await stream.next()).value?.data.match?.status, 'active');
+  await expectError(successor.room(room), 409, 'MATCH_HOST_EXITED');
+  assert.deepEqual(await (await exitGame(friend, active)).json(), { left: true });
   const cancelled = (await stream.next()).value?.data as RoomView | undefined;
   assert.ok(cancelled?.match?.status === 'cancelled');
   assert.equal('result' in cancelled.match, false);
   assert.deepEqual(cancelled.match.view.actions, []);
   assert.ok(cancelled.match.view.details);
-  assert.deepEqual(cancelled.match.ending.participants.map(({ seat }) => seat), [2, 3]);
+  assert.deepEqual(cancelled.match.ending.participants.map(({ seat }) => seat), [2, 3, 4]);
   assert.ok(Date.parse(cancelled.match.ending.endedAt) >= Date.parse(cancelled.match.ending.startedAt));
   assert.deepEqual(await snapshot(friend.room(room)), cancelled);
   await expectError(owner.room(room), 404, 'ROOM_NOT_FOUND');
@@ -235,6 +255,14 @@ test('guest exit revokes old tabs across GET, SSE and moves while a fresh entry 
   assert.equal(fresh.revision, opening.revision + 1);
   await expectError(visitor.action(room, { ...move(fresh), ...binding }), 409, 'MATCH_SEAT_EXITED');
   assert.deepEqual(await (await visitor.request(path + '/exit-game', 'POST', binding)).json(), { left: true });
+  const departure = async () => (await fixture.pool.query('SELECT exited_match FROM room_members WHERE room_id = $1 AND principal_id = $2',
+    [room.id, fresh.viewerId])).rows[0].exited_match;
+  assert.equal(await departure(), true);
+  await expectError(visitor.action(room, { ...move(fresh), matchId: undefined, presenceGeneration: fresh.viewerPresenceGeneration }),
+    409, 'MATCH_SEAT_EXITED');
+  const reentry = visitor.events(room.id, room.generation, stop.signal, { ...binding, presenceGeneration: fresh.viewerPresenceGeneration });
+  assert.equal((await reentry.next()).value?.event, 'room');
+  assert.equal(await departure(), false);
   const authorized = await snapshot(visitor.action(room, { ...move(fresh), presenceGeneration: fresh.viewerPresenceGeneration }));
   assert.equal(authorized.match?.status, 'finished');
 });

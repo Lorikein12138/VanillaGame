@@ -10,6 +10,7 @@ export interface MatchState {
   hostId: string;
   createdAt: string;
   cancelledAt: string | null;
+  closeAfterFinish: boolean;
   state: JsonValue;
   decisionActorId?: string | null;
   decisionOpenedAt?: string | null;
@@ -45,7 +46,7 @@ const sampleDecision = `CASE WHEN m.decision_deadline_at IS NOT NULL THEN
 
 export const matchSnapshot = `CASE WHEN m.id IS NOT NULL THEN jsonb_build_object(
   'id', m.id, 'hostId', m.host_id, 'createdAt', m.created_at, 'cancelledAt', m.cancelled_at,
-  'state', m.state, 'decisionActorId', m.decision_actor_id, 'decisionOpenedAt', m.decision_opened_at,
+  'state', m.state, 'closeAfterFinish', m.close_after_finish, 'decisionActorId', m.decision_actor_id, 'decisionOpenedAt', m.decision_opened_at,
   'decisionDeadline', m.decision_deadline_at, 'botExecuteAt', m.bot_execute_at,
   'decisionSampleMs', ${sampleDecision},
   'finish', CASE WHEN m.finished_at IS NOT NULL THEN jsonb_build_object(
@@ -119,6 +120,7 @@ export function matchView(match: MatchState, game: GameModule, actorId: string, 
     const view = finalSeats ? readonlyView(game, match.state, actorId, finalSeats) : { summary: '游戏结束', actions: [] };
     return {
       id: match.id, status: 'finished', view: { ...view, notices: seat.notices }, recordLocally: seat.recordLocally,
+      returnToLobby: match.closeAfterFinish || undefined,
       ending: { startedAt: new Date(match.createdAt).toISOString(), endedAt, participants },
       result: {
         matchId: match.id, gameId: game.summary.id, gameName,
@@ -155,7 +157,7 @@ export async function startMatch(
   const { rows: [created] } = await client.query<{ created_at: Date }>(
     'INSERT INTO matches (id, room_id, host_id, state) VALUES ($1, $2, $3, $4::jsonb) RETURNING created_at',
     [id, roomId, hostId, JSON.stringify(state)]);
-  const match: MatchState = { id, hostId, createdAt: created.created_at.toISOString(), cancelledAt: null, state, finish: null };
+  const match: MatchState = { id, hostId, createdAt: created.created_at.toISOString(), cancelledAt: null, closeAfterFinish: false, state, finish: null };
   await setDecision(client, match, game, seats);
   return match;
 }

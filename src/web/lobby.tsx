@@ -27,7 +27,7 @@ function CreateRoomDialog({ game, disabled }: { game: GameSummary; disabled: boo
       const candidate = Math.floor(Math.random() * (suffixCount - Number(previous >= 0)));
       lastSuffix.current = previous >= 0 && candidate >= previous ? candidate + 1 : candidate;
       const suffix = lastSuffix.current.toString(36).toUpperCase().padStart(4, '0');
-      const prefix = game.name.slice(0, limits.name - 6).toWellFormed().trimEnd();
+      const prefix = [...game.name].slice(0, limits.roomName - 6).join('').trimEnd();
       setRoomName(`${prefix} #${suffix}`);
     }}>创建房间</button>
     <dialog className="create-room-dialog" ref={dialog} aria-labelledby={title}

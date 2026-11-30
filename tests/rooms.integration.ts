@@ -11,6 +11,35 @@ import { digestToken, newToken } from '../src/server/security.ts';
 import { client, expectError } from './fixtures/room-client.ts';
 import { fixtureAdmin, fixtureGame, fixturePlayer, olderFixtureGame, roomFixtureModules, seedFixturePlayer, startRoomFixture } from './fixtures/rooms.ts';
 
+test('room names allow 16 Unicode code points and preserve existing long names', { timeout: 12_000 }, async (t) => {
+  const fixture = await startRoomFixture();
+  t.after(() => fixture.close());
+  const admin = client(fixture.origin);
+  const owner = client(fixture.origin);
+  assert.equal((await admin.request('/admin/auth/login', 'POST', fixtureAdmin)).status, 200);
+  assert.equal((await admin.request(`/admin/games/${fixtureGame.id}`, 'PATCH', { enabled: true })).status, 200);
+  await owner.guest();
+  const settings = { visibility: 'public', capacity: 2 };
+  const create = (name: string) => owner.request('/rooms', 'POST', { gameId: fixtureGame.id, ...settings, name });
+  const chinese = '甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳';
+  await expectError(create(`${chinese}字`), 400, 'INVALID_INPUT');
+  await expectError(create('甲\u0000乙'), 400, 'INVALID_INPUT');
+  await expectError(create('坏\ud800字'), 400, 'INVALID_INPUT');
+  const created = await create(` ${chinese} `);
+  assert.equal(created.status, 201);
+  const room = await created.json() as RoomView;
+  assert.equal(room.name, chinese);
+  const legacy = chinese.repeat(2);
+  await fixture.pool.query('UPDATE rooms SET name = $2 WHERE id = $1', [room.id, legacy]);
+  assert.equal((await (await owner.room(room)).json()).name, legacy);
+  assert.equal((await (await owner.request('/rooms')).json()).rooms[0].name, legacy);
+  await expectError(owner.action(room, { action: 'settings', ...settings, name: legacy }), 400, 'INVALID_INPUT');
+  const supplementary = '🌱'.repeat(16);
+  const renamed = await owner.action(room, { action: 'settings', ...settings, name: supplementary });
+  assert.equal(renamed.status, 200);
+  assert.equal((await renamed.json()).name, supplementary);
+});
+
 test('waiting room expiry hides all entry points, preserves reconnects and clears abandoned seats', { timeout: 25_000 }, async (t) => {
   const fixture = await startRoomFixture();
   const { origin, pool } = fixture;

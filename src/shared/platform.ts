@@ -1,10 +1,16 @@
 export const limits = {
   name: 32,
+  roomName: 16,
   passwordMin: 12,
   passwordMax: 128,
   guestSessionHours: 720,
   accountSessionDays: 90,
 };
+
+export function validRoomName(value: string) {
+  const name = value.trim();
+  return name.length > 0 && name.isWellFormed() && !/\p{Cc}/u.test(name) && [...name].length <= limits.roomName;
+}
 
 export interface Player {
   id: string;
@@ -80,7 +86,7 @@ export interface MyRoom {
   gameId: string;
   gameName: string;
   gameVersion: string;
-  status: 'waiting' | 'active';
+  status: 'waiting' | 'active' | 'finished';
   availability: 'available' | 'disabled' | 'version-unavailable';
 }
 
@@ -184,6 +190,7 @@ export type MatchView = { id: string; status: 'active'; view: GameView; decision
   ending: MatchEnding;
   result: Result;
   recordLocally: boolean;
+  returnToLobby?: boolean;
 } | { id: string; status: 'cancelled'; view: GameView; ending: MatchEnding };
 
 export interface SmtpSettings {

@@ -22,7 +22,8 @@ function RoomEnded({ end, backHref, onReopen }: { end: RoomEnd; backHref: string
   return <dialog className="room-ended" ref={dialog} aria-labelledby="room-ended-title"
     onCancel={(event) => event.preventDefault()}>
     <h2 id="room-ended-title">{end.code === 'GAME_DISABLED' ? '游戏已停用'
-      : end.code === 'MATCH_CHANGED' ? '此局已结束' : end.code === 'MATCH_SEAT_EXITED' ? '此连接已退出游戏' : '房间连接已结束'}</h2>
+      : end.code === 'MATCH_CHANGED' ? '此局已结束' : end.code === 'MATCH_SEAT_EXITED' ? '此连接已退出游戏'
+        : end.code === 'MATCH_HOST_EXITED' ? '已退出游戏' : '房间连接已结束'}</h2>
     <Feedback error={end.message} />
     <a className="primary" href={backHref} onClick={onReopen && ((event) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -167,7 +168,7 @@ function useRoom(id: string, viewerId: string, isCurrent: () => boolean, reopen:
     function failed(failure: unknown) {
       if (!isCurrent() || request.signal.aborted) return;
       if (failure instanceof ApiError && ['GAME_DISABLED', 'GAME_VERSION_UNAVAILABLE', 'INVALID_INPUT', 'ROOM_NOT_FOUND',
-        'SESSION_REQUIRED', 'MATCH_CHANGED', 'MATCH_SEAT_EXITED'].includes(failure.code)) {
+        'SESSION_REQUIRED', 'MATCH_CHANGED', 'MATCH_SEAT_EXITED', 'MATCH_HOST_EXITED'].includes(failure.code)) {
         stop({ code: failure.code, message: failure.message });
       } else setError(errorText(failure));
     }
@@ -239,6 +240,9 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
   const clearOptionStatus = optionTask.clear;
   const [optionDraft, setOptionDraft] = useState<OptionDraft | null>(null);
   const [inviteCode, setInviteCode] = useState('');
+  const [managedPlayerId, setManagedPlayerId] = useState('');
+  const manageSeat = useRef<HTMLDialogElement>(null);
+  const managedPlayer = room?.members.find(({ id }) => id === managedPlayerId);
   const me = room?.members.find((member) => member.id === player?.id);
   const isHost = Boolean(me && room?.hostId === me.id);
   const waiting = room?.status === 'waiting';
@@ -251,8 +255,10 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
   const busy = task.busy || optionTask.busy;
   const title = room?.name ?? '房间';
   const oldMatch = end?.code === 'MATCH_CHANGED' || end?.code === 'MATCH_SEAT_EXITED';
+  const [, scope, route] = location.pathname.split('/');
+  const gameId = room?.game.id ?? ((route === 'room' || route === 'game') ? gameIdFromPath(scope) : undefined);
   const backHref = oldMatch ? location.pathname.replace('/game/', '/room/')
-    : room && end?.code !== 'GAME_DISABLED' ? gameUrl(room.game.id) : '/';
+    : gameId && end?.code !== 'GAME_DISABLED' ? gameUrl(gameId) : '/';
   const canonicalRoomPath = room && !end && roomUrl(room.game.id, room.number, room.status === 'started');
   const showGameInformation = !!room && hasGameInformation(room);
   const match = room?.match;
@@ -278,7 +284,7 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
     try {
       return await api<Result>(`/rooms/${encodeURIComponent(id)}/actions`, 'POST', input);
     } catch (failure) {
-      if (failure instanceof ApiError && failure.code === 'STALE_RULES') {
+      if (failure instanceof ApiError && ['STALE_RULES', 'SEAT_OCCUPIED', 'INVALID_SEAT', 'INVALID_MEMBER'].includes(failure.code)) {
         await api<RoomView>(`/rooms/${encodeURIComponent(id)}`).then(update).catch(() => {});
       }
       throw failure;
@@ -294,6 +300,7 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
       else if ('code' in result) setInviteCode(result.code);
       else {
         if (room && room.visibility !== result.visibility) setInviteCode('');
+        if (action === 'transfer' || action === 'remove') manageSeat.current?.close();
         update(result);
       }
     });
@@ -348,45 +355,55 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
           <h2 id="room-seats">座位</h2>
           <span aria-label="已入座和总座位数">{room.members.length} / {room.capacity}</span>
         </header>
-        {reconnecting && <p role="status">连接中断，正在重连…</p>}
         {me && <div className="room-controls">
-          {isHost && !allReady && <p className="description">{room.members.length < room.game.minPlayers
-            ? `至少需要 ${room.game.minPlayers} 人才能开局。` : room.members.some(({ pendingReturn }) => pendingReturn)
-              ? '等待上一局玩家返回房间。' : '等待其他成员准备。'}</p>}
-          {optionsDirty && <p className="description">请先保存或还原游戏设置，再开始游戏。</p>}
+          <p className="description waiting-status" role="status">{reconnecting ? '连接中断，正在重连…'
+            : optionsDirty ? '请先保存或还原游戏设置，再开始游戏。'
+              : isHost && !allReady && (room.members.length < room.game.minPlayers
+                ? `至少需要 ${room.game.minPlayers} 人才能开局。` : room.members.some(({ pendingReturn }) => pendingReturn)
+                  ? '等待上一局玩家返回房间。' : '等待其他成员准备。')}</p>
           <div className="room-actions">
             {isHost ? <button className="primary" type="button" disabled={busy || !allReady || optionsDirty}
               onClick={() => run('start', { expectedRulesRevision: room.rulesRevision, waitingMatchId: room.waitingMatchId })}>开始游戏</button>
               : <button className="primary" type="button" disabled={busy} onClick={() => run('ready', {
                 ready: !me.ready, expectedRulesRevision: room.rulesRevision,
               })}>{me.ready ? '取消准备' : '准备'}</button>}
-            {isHost && room.supportsBots && room.members.length < room.capacity &&
-              <button className="soft-button" type="button" disabled={busy} onClick={() => run('add-bot')}>添加 AI</button>}
           </div>
         </div>}
         <ul className="seat-list">
           {Array.from({ length: room.capacity }, (_, index) => {
             const seat = index + 1;
             const member = room.members.find((entry) => entry.seat === seat);
+            const host = member?.id === room.hostId;
+            const status = member?.pendingReturn ? (host ? '房主 · 结算中' : '结算中')
+              : host ? '房主' : member?.isBot ? (/^AI(?:\s|$)/.test(member.name) ? '' : 'AI') : member?.ready ? '已准备' : '未准备';
+            const botAction = isHost && room.supportsBots && (!member || member.isBot);
             return <li key={seat} className={member ? undefined : 'seat-empty'}>
-              <div className="seat-description">
-                <span className="seat-number" aria-label={`${seat} 号座`}>{seat}</span>
-                {member ? <div>
-                  <strong>{member.name}{member.id === me?.id ? '（你）' : ''}</strong>
-                  <p className="seat-badge" data-ready={!member.pendingReturn && (member.id === room.hostId || member.ready)}>
-                    {member.id === room.hostId && '房主'}
-                    {member.pendingReturn ? (member.id === room.hostId ? ' · 结算中' : '结算中')
-                      : member.isBot ? 'AI' : member.id === room.hostId ? '' : member.ready ? '已准备' : '未准备'}
-                  </p>
-                </div> : <span>空位</span>}
-              </div>
-              {member && isHost && member.id !== me?.id && <div className="room-actions">
-                {!member.isBot && <button className="soft-button" type="button" disabled={busy} onClick={() => run('transfer', { playerId: member.id })}>转让房主</button>}
-                <button className="text-button" type="button" disabled={busy} onClick={() => run('remove', { playerId: member.id })}>{member.isBot ? '移除 AI' : '移出房间'}</button>
-              </div>}
+              <span className="seat-number" aria-label={`${seat} 号座`}>{seat}</span>
+              {member ? <strong className="seat-name" title={member.name}>{member.name}{member.id === me?.id && '（你）'}</strong>
+                : <span className="seat-name">空位</span>}
+              <span className="seat-state" data-ready={!!member && !member.pendingReturn && (host || member.ready)}>{member && status}</span>
+              {botAction ? <button className="soft-button seat-control" type="button" disabled={busy}
+                aria-label={member ? `移除 ${seat} 号座的 AI` : `在 ${seat} 号座添加 AI`}
+                onClick={() => member ? run('remove', { playerId: member.id }) : run('add-bot', { seat })}>{member ? '−' : '+'}</button>
+                : isHost && member && member.id !== me?.id && !member.isBot && <button className="text-button seat-control" type="button" disabled={busy}
+                  aria-label={`管理 ${seat} 号座成员 ${member.name}`} aria-haspopup="dialog" onClick={() => {
+                    setManagedPlayerId(member.id);
+                    manageSeat.current?.showModal();
+                  }}>管理</button>}
             </li>;
           })}
         </ul>
+        {isHost && <dialog className="seat-management" ref={manageSeat} aria-labelledby="seat-management-title">
+          <h2 id="seat-management-title">管理座位</h2>
+          <p>{managedPlayer ? `${managedPlayer.seat} 号座 · ${managedPlayer.name}` : '该成员已离开房间。'}</p>
+          <div className="room-actions">
+            <button className="soft-button" type="button" autoFocus onClick={() => manageSeat.current?.close()}>关闭</button>
+            {managedPlayer && <>
+              <button className="soft-button" type="button" disabled={busy} onClick={() => run('transfer', { playerId: managedPlayer.id })}>转让房主</button>
+              <button className="text-button" type="button" disabled={busy} onClick={() => run('remove', { playerId: managedPlayer.id })}>移出房间</button>
+            </>}
+          </div>
+        </dialog>}
         <Feedback error={error || task.error} />
         {error && <button className="soft-button" type="button" onClick={retry}>重新连接</button>}
 
@@ -470,7 +487,8 @@ function GameExit({ room, update, isCurrent }: { room: RoomView; update(snapshot
     <button className="soft-button" type="button" onClick={() => confirmation.current?.showModal()}>退出游戏</button>
     <dialog className="room-confirmation" ref={confirmation} aria-label="确认退出游戏">
       <h2>退出游戏？</h2>
-      <p>{isHost ? '你是房主。退出会立即结束本局并关闭房间，本局不计入战绩。' : room.supportsBots ? '退出后，AI 会暂代你的座位。此局结束前，你可以从「对局」回到原座。' : '此局结束前，你可以从「对局」回到原座。'}</p>
+      <p>{isHost ? `${room.supportsBots ? '其他真人留在对局时，AI 会接管你的座位，房间将在结算后关闭。' : '其他真人留在对局时，房间将在结算后关闭。'}如果所有真人都退出，本局将取消。`
+        : room.supportsBots ? '退出后，AI 会暂代你的座位。此局结束前，你可以从「对局」回到原座。' : '此局结束前，你可以从「对局」回到原座。'}</p>
       <Feedback error={task.error} />
       <div className="room-actions">
         <button className="soft-button" type="button" autoFocus disabled={task.busy} onClick={() => confirmation.current?.close()}>继续游戏</button>
@@ -560,8 +578,10 @@ function MatchEnded({ room, match, update, reopen, isCurrent }: {
             const isSamePage = currentPageGuard();
             const priorPath = location.pathname;
             try {
-              const result = await api<RoomView>(`/rooms/${room.id}/exit-game`, 'POST', { matchId: match.id });
-              update(result);
+              const result = await api<RoomView | { left: true }>(`/rooms/${room.id}/exit-game`, 'POST', { matchId: match.id });
+              if (!isCurrent()) return;
+              if ('left' in result) continueHere(lobby, { replace: true });
+              else update(result);
             } catch (error) {
               if (!isCurrent()) return;
               if (error instanceof ApiError && error.code === 'MATCH_CHANGED') {

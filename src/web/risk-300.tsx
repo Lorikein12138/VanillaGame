@@ -201,14 +201,12 @@ export function RiskScores({ view, room, busy, submit, active }: GamePanelProps)
         onPointerEnter={(event) => { if (event.pointerType === 'mouse' && preview?.seatId === seat.id) clearPreviewTimer(); }}
         onPointerLeave={(event) => { if (event.pointerType === 'mouse' && preview?.seatId === seat.id) deferClose(seat.id); }}>
         <span className="seat-number" aria-label={`${member?.seat ?? '未知'} 号座`}>{member?.seat ?? '—'}</span>
-        <div className="risk-player">
-          <div className="risk-player-heading">
-            <strong title={name}>{name}{own && '（你）'}</strong>
-            <span className="risk-seat-score" aria-label="累计分数"><b>{seat.score}</b><span> / {riskGoal}</span></span>
-          </div>
-          <div className="risk-player-tags">
-            {flags.map((flag) => flag && <span key={flag.label} className="risk-player-tag" data-tone={flag.tone}>{flag.label}</span>)}
-          </div>
+        <div className="risk-player-heading">
+          <strong title={name}>{name}{own && '（你）'}</strong>
+          <span className="risk-seat-score" aria-label="累计分数"><b>{seat.score}</b><span> / {riskGoal}</span></span>
+        </div>
+        <div className="risk-player-tags">
+          {flags.map((flag) => flag && <span key={flag.label} className="risk-player-tag" data-tone={flag.tone}>{flag.label}</span>)}
         </div>
         {target && <button type="button" className="risk-target" aria-label={`选择 ${name}`} disabled={busy} onClick={() => {
           close(false);

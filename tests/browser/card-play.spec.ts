@@ -278,10 +278,14 @@ test('cancels on a newer revision or game exit, and refreshes after a stale subm
   expectCommand(sent[0], first.revision, playCard(1, 0));
 
   await pickUp(page, input);
-  const exited = await page.request.post(new URL('/api/rooms/' + room.id + '/exit-game', page.url()).href, {
-    headers: { origin: new URL(page.url()).origin }, data: { matchId: room.match!.id },
+  const exit = (member: Page) => member.request.post(new URL(`/api/rooms/${room.id}/exit-game`, member.url()).href, {
+    headers: { origin: new URL(member.url()).origin }, data: { matchId: room.match!.id },
   });
-  expect(exited.status()).toBe(200);
+  const friendAddress = friend.url();
+  expect((await exit(friend)).status()).toBe(200);
+  await expect(friend.getByRole('dialog', { name: '此连接已退出游戏' })).toBeVisible();
+  expect((await exit(page)).status()).toBe(200);
+  await friend.goto(friendAddress);
   const retainedCards = room.match!.view.cardPlay!.hand.length;
   for (const member of [page, friend]) {
     await expect(member.getByRole('dialog', { name: '房主已退出，游戏结束' })).toBeVisible();

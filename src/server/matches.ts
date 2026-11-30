@@ -1,30 +1,27 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { resultOutcomes } from '../shared/platform.ts';
-import type { GameOptionValues, JsonValue, MatchPhase, MatchView, Result, ResumeAction } from '../shared/platform.ts';
+import type { GameNotice, GameOptionValues, JsonValue, MatchView, Result } from '../shared/platform.ts';
 import type { AutomationReason, GameModule, GameOutcome, GameSeat } from './game-module.ts';
 import { HttpError } from './schemas.ts';
 
 export interface MatchState {
   id: string;
   hostId: string;
-  phase: MatchPhase;
-  pauseEpoch: number;
-  inviteRevision: number | null;
-  deadline: string | null;
-  expired: boolean;
+  cancelled: boolean;
   state: JsonValue;
   decisionActorId?: string | null;
   decisionOpenedAt?: string | null;
   decisionDeadline?: string | null;
+  botExecuteAt?: string | null;
   decisionSampleMs?: number | null;
-  decisionRemaining?: number | null;
   finish: { at: string; gameName: string; seat: SeatResult } | null;
 }
 
 interface SeatResult {
   outcome: Result['outcome'];
   recordLocally: boolean;
+  notices?: readonly GameNotice[];
 }
 
 interface CommandKey {
@@ -34,20 +31,18 @@ interface CommandKey {
 
 export interface MoveCommand extends CommandKey {
   action: 'move';
+  matchId?: string;
+  presenceGeneration?: number;
   move: JsonValue;
 }
-
-export type ResumeCommand = CommandKey & { action: ResumeAction };
 
 const sampleDecision = `CASE WHEN m.decision_deadline_at IS NOT NULL THEN
   GREATEST(0, CEIL(EXTRACT(EPOCH FROM (m.decision_deadline_at - clock_timestamp())) * 1000))::integer END`;
 
 export const matchSnapshot = `CASE WHEN m.id IS NOT NULL THEN jsonb_build_object(
-  'id', m.id, 'hostId', m.host_id, 'phase', m.phase, 'pauseEpoch', m.pause_epoch,
-  'inviteRevision', m.resume_invite_revision,
-  'deadline', m.pause_expires_at, 'expired', COALESCE(m.pause_expires_at <= clock_timestamp(), false),
+  'id', m.id, 'hostId', m.host_id, 'cancelled', m.cancelled_at IS NOT NULL,
   'state', m.state, 'decisionActorId', m.decision_actor_id, 'decisionOpenedAt', m.decision_opened_at,
-  'decisionDeadline', m.decision_deadline_at, 'decisionRemaining', m.decision_remaining_ms,
+  'decisionDeadline', m.decision_deadline_at, 'botExecuteAt', m.bot_execute_at,
   'decisionSampleMs', ${sampleDecision},
   'finish', CASE WHEN m.finished_at IS NOT NULL THEN jsonb_build_object(
     'at', m.finished_at, 'gameName', mr.game_name, 'seat', m.seat_results -> ($2::uuid::text)
@@ -61,54 +56,58 @@ function gameContext(seats: readonly GameSeat[], automatic?: AutomationReason) {
 }
 
 export async function setDecision(
-  client: PoolClient, match: MatchState, game: GameModule, seats: readonly GameSeat[], remaining?: number | null,
+  client: PoolClient, match: MatchState, game: GameModule, seats: readonly GameSeat[],
 ) {
   if (!game.automation) return;
   const decision = !match.finish && game.automation.decision(match.state, seats);
-  const duration = decision ? remaining ?? decision.seconds * 1000 : null;
+  const duration = decision ? decision.seconds * 1000 : null;
   const { rows: [times] } = await client.query<{ opened: Date | null; deadline: Date | null; remaining_ms: number | null }>(`
     WITH tick AS (SELECT clock_timestamp() AS now)
-    UPDATE matches m SET decision_actor_id = $2, decision_remaining_ms = NULL,
+    UPDATE matches m SET decision_actor_id = $2,
       decision_opened_at = CASE WHEN $2::uuid IS NOT NULL THEN tick.now END,
-      decision_deadline_at = CASE WHEN $2::uuid IS NOT NULL THEN tick.now + $3::integer * interval '1 millisecond' END
+      decision_deadline_at = CASE WHEN $2::uuid IS NOT NULL THEN tick.now + $3::integer * interval '1 millisecond' END,
+      bot_execute_at = CASE WHEN EXISTS (SELECT 1 FROM principals p WHERE p.id = $2 AND p.bot_room_id = m.room_id)
+        THEN tick.now + $4::integer * interval '1 millisecond' END
     FROM tick WHERE m.id = $1 RETURNING decision_opened_at AS opened, decision_deadline_at AS deadline,
       ${sampleDecision} AS remaining_ms`,
-  [match.id, decision ? decision.actorId : null, duration]);
+  [match.id, decision ? decision.actorId : null, duration, randomInt(1000, 3001)]);
   match.decisionActorId = decision ? decision.actorId : null;
   match.decisionOpenedAt = times.opened?.toISOString() ?? null;
   match.decisionDeadline = times.deadline?.toISOString() ?? null;
   match.decisionSampleMs = times.remaining_ms;
-  match.decisionRemaining = null;
 }
 
 export function matchView(match: MatchState, game: GameModule, actorId: string, seats: readonly GameSeat[]): MatchView {
+  if (match.cancelled) return { id: match.id, status: 'cancelled', view: { summary: '房主已退出，游戏结束。', actions: [] } };
+  if (match.finish) {
+    const { at, gameName, seat } = match.finish;
+    if (!seat || !gameName) throw new Error('Finished match is missing a seat result');
+    return {
+      id: match.id, status: 'finished', view: { summary: '游戏结束', actions: [], notices: seat.notices }, recordLocally: seat.recordLocally,
+      result: {
+        matchId: match.id, gameId: game.summary.id, gameName,
+        outcome: seat.outcome, finishedAt: new Date(at).toISOString(),
+      },
+    };
+  }
   const actor = seats.find((seat) => seat.id === actorId);
   if (!actor) throw new Error('Match viewer has no locked seat');
   const { summary, actions, details, cardPlay, notices } = game.view(match.state, actor, seats);
   const view = {
     summary,
-    actions: match.finish ? [] : actions.map(({ id, label, move }) => ({ id, label, move })),
+    actions: actions.map(({ id, label, move }) => ({ id, label, move })),
     details,
     notices,
     cardPlay: cardPlay && { hand: cardPlay.hand.map(({ id, label, actionId, targetActions }) => ({
-      id, label, actionId: match.finish ? undefined : actionId,
-      targetActions: match.finish ? undefined : targetActions?.map(({ targetId, actionId }) => ({ targetId, actionId })),
+      id, label, actionId,
+      targetActions: targetActions?.map(({ targetId, actionId }) => ({ targetId, actionId })),
     })) },
   };
-  if (!match.finish) return { id: match.id, status: 'active', view,
+  return { id: match.id, status: 'active', view,
     decision: match.decisionActorId && match.decisionDeadline ? {
       actorId: match.decisionActorId, deadline: new Date(match.decisionDeadline).toISOString(),
       remainingMs: match.decisionSampleMs ?? undefined,
     } : undefined };
-  const { at, gameName, seat } = match.finish;
-  if (!seat || !gameName) throw new Error('Finished match is missing a seat result');
-  return {
-    id: match.id, status: 'finished', view, recordLocally: seat.recordLocally,
-    result: {
-      matchId: match.id, gameId: game.summary.id, gameName,
-      outcome: seat.outcome, finishedAt: new Date(at).toISOString(),
-    },
-  };
 }
 
 export async function startMatch(
@@ -118,7 +117,7 @@ export async function startMatch(
   const state = game.setup({ ...gameContext(seats), options: Object.freeze(options) });
   await client.query('INSERT INTO matches (id, room_id, host_id, state) VALUES ($1, $2, $3, $4::jsonb)',
     [id, roomId, hostId, JSON.stringify(state)]);
-  const match: MatchState = { id, hostId, phase: 'active', pauseEpoch: 0, inviteRevision: null, deadline: null, expired: false, state, finish: null };
+  const match: MatchState = { id, hostId, cancelled: false, state, finish: null };
   await setDecision(client, match, game, seats);
   return match;
 }
@@ -135,11 +134,16 @@ async function settle(
   const { rows: principals } = await client.query<{ id: string; kind: 'guest' | 'account'; bot_room_id: string | null }>(
     'SELECT id, kind, bot_room_id FROM principals WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [seats.map(({ id }) => id)],
   );
-  const seatResults = Object.fromEntries<SeatResult>(principals.map(({ id, kind, bot_room_id }) => [id, {
-    outcome: byPlayer.get(id)!, recordLocally: kind === 'guest' && !bot_room_id,
-  }]));
+  const identities = new Map(principals.map((principal) => [principal.id, principal]));
+  const seatResults = Object.fromEntries<SeatResult>(seats.map((seat) => {
+    const { kind, bot_room_id } = identities.get(seat.id)!;
+    return [seat.id, {
+      outcome: byPlayer.get(seat.id)!, recordLocally: kind === 'guest' && !bot_room_id,
+      notices: game.view(match.state, seat, seats).notices,
+    }];
+  }));
   const { rows: [finish] } = await client.query<{ finished_at: Date }>(`UPDATE matches
-    SET finished_at = GREATEST(created_at, clock_timestamp()), seat_results = $2::jsonb, resume_invite_revision = NULL
+    SET finished_at = GREATEST(created_at, clock_timestamp()), seat_results = $2::jsonb
     WHERE id = $1 RETURNING finished_at`, [match.id, JSON.stringify(seatResults)]);
   await client.query(`INSERT INTO match_results (match_id, game_id, game_name, finished_at)
     SELECT id, $2, $3, finished_at FROM matches WHERE id = $1`, [match.id, game.summary.id, game.summary.name]);
@@ -148,17 +152,15 @@ async function settle(
     SELECT $1, seat.id, seat.outcome FROM unnest($2::uuid[], $3::text[]) AS seat(id, outcome)`,
   [match.id, accounts.map(({ id }) => id), accounts.map(({ id }) => byPlayer.get(id))]);
   match.finish = { at: finish.finished_at.toISOString(), gameName: game.summary.name, seat: seatResults[actorId] };
-  match.inviteRevision = null;
 }
 
 export async function checkCommand(
-  client: PoolClient, matchId: string, actorId: string, revision: number, command: MoveCommand | ResumeCommand,
+  client: PoolClient, matchId: string, actorId: string, revision: number, command: MoveCommand,
 ) {
-  const { action, commandId, expectedRevision } = command;
-  const payload = action === 'move' ? command.move : null;
-  const params = [matchId, actorId, commandId, expectedRevision, JSON.stringify(payload), action];
+  const { commandId, expectedRevision, move } = command;
+  const params = [matchId, actorId, commandId, expectedRevision, JSON.stringify(move)];
   const { rows: [receipt] } = await client.query<{ same: boolean }>(`
-    SELECT expected_revision = $4 AND move = $5::jsonb AND action = $6 AS same
+    SELECT expected_revision = $4 AND move = $5::jsonb AS same
     FROM match_commands WHERE match_id = $1 AND principal_id = $2 AND command_id = $3`, params);
   if (receipt) {
     if (!receipt.same) throw new HttpError(409, 'COMMAND_ID_REUSED', '操作编号已经用于另一条指令。');
@@ -169,8 +171,8 @@ export async function checkCommand(
 }
 
 export async function recordCommand(client: PoolClient, params: NonNullable<Awaited<ReturnType<typeof checkCommand>>>) {
-  await client.query(`INSERT INTO match_commands (match_id, principal_id, command_id, expected_revision, move, action)
-    VALUES ($1, $2, $3, $4, $5::jsonb, $6)`, params);
+  await client.query(`INSERT INTO match_commands (match_id, principal_id, command_id, expected_revision, move)
+    VALUES ($1, $2, $3, $4, $5::jsonb)`, params);
 }
 
 export function requireMatch(match: MatchState | null): asserts match is MatchState {

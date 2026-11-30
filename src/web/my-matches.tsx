@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { MyRoomsPage, PausedMatchesPage } from '../shared/platform.ts';
-import { ApiError, api, errorText, useQuery } from './api.ts';
-import { Feedback, Page, PauseDeadline } from './components.tsx';
+import type { MyRoomsPage } from '../shared/platform.ts';
+import { ApiError, api, errorText } from './api.ts';
+import { Feedback, Page } from './components.tsx';
 import { roomUrl } from './routes.ts';
 
 function MyRoomsPanel({ viewerId }: { viewerId: string }) {
@@ -74,35 +74,6 @@ export function MyMatchesPage({ player }: { player: { id: string } }) {
   return <Page title="对局" workbench>
     <div className="my-matches-layout">
       <MyRoomsPanel viewerId={player.id} />
-      <PausedMatchesPanel viewerId={player.id} />
     </div>
   </Page>;
-}
-
-function PausedMatchesPanel({ viewerId }: { viewerId: string }) {
-  const query = useQuery<PausedMatchesPage>('/me/paused-matches');
-  const changed = query.data && query.data.viewerId !== viewerId;
-  const data = changed ? undefined : query.data;
-  const error = changed ? '当前会话已变化，请重新打开对局页面。' : query.error;
-  return <section aria-labelledby="paused-matches-heading">
-    <h2 id="paused-matches-heading">待续对局</h2>
-    <div className="matches-list">
-      <Feedback error={error} />
-      {!data && !error && <p role="status">正在读取待续对局…</p>}
-      {data?.matches.length === 0 && <p className="list-empty">暂无待续对局。</p>}
-      {data && data.matches.length > 0 && <ul className="game-list">
-        {data.matches.map((entry) => <li key={entry.roomId}>
-          <div className="match-row-name">
-            <strong>{entry.roomName}</strong>
-            <p className="description">{entry.gameName} · 版本 {entry.gameVersion} · {entry.phase === 'paused' ? '已暂停' : '正在召回原玩家'}</p>
-          </div>
-          <div className="match-row-action">
-            <PauseDeadline deadline={entry.deadline} />
-            {entry.available ? <a className="soft-button" href={roomUrl(entry.gameId, entry.roomNumber, true)}>打开对局</a>
-              : <p>当前不可续局</p>}
-          </div>
-        </li>)}
-      </ul>}
-    </div>
-  </section>;
 }

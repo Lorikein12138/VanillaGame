@@ -72,7 +72,7 @@ function submissions(page: Page) {
 
 function expectCommand(command: unknown, expectedRevision: number, move: object) {
   expect(command).toEqual({
-    action: 'move', move, expectedRevision,
+    action: 'move', move, expectedRevision, matchId: expect.any(String), presenceGeneration: 0,
     commandId: expect.stringMatching(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i),
   });
 }
@@ -230,14 +230,14 @@ test('supports tap and keyboard, locks pending moves and retries the same comman
     button.click();
     button.click();
   });
-  await expect(board(friend)).toContainText('胜利');
-  await expect(board(page)).toContainText('落败');
+  await expect(friend.getByRole('status')).toContainText('胜利');
+  await expect(page.getByRole('status')).toContainText('落败');
   expect(sentByFriend).toHaveLength(2);
   await expect(hand(page).getByRole('button')).toHaveCount(0);
-  await expect(hand(page)).toContainText(cardLabel(1, 2));
+  await expect(hand(page)).toHaveCount(0);
 });
 
-test('cancels on a newer revision or pause, and refreshes after a stale submission', async ({ page, isMobile, cardRoom: { room, action } }) => {
+test('cancels on a newer revision or game exit, and refreshes after a stale submission', async ({ page, isMobile, cardRoom: { room, action } }) => {
   const input = await pointer(page, isMobile);
   const sent = submissions(page);
   const refreshes: Request[] = [];
@@ -274,8 +274,10 @@ test('cancels on a newer revision or pause, and refreshes after a stale submissi
   expectCommand(sent[0], first.revision, playCard(1, 0));
 
   await pickUp(page, input);
-  const paused = await action(page, { action: 'pause', commandId: randomUUID(), expectedRevision: first.revision + 1 });
-  expect(paused.status()).toBe(200);
+  const exited = await page.request.post(new URL('/api/rooms/' + room.id + '/exit-game', page.url()).href, {
+    headers: { origin: new URL(page.url()).origin }, data: { matchId: room.match!.id },
+  });
+  expect(exited.status()).toBe(200);
   await expect(board(page)).toHaveCount(0);
   await expect(preview(page)).toHaveCount(0);
   await input.end();

@@ -49,8 +49,10 @@ test('the 94-card deck has the exact distribution and opens in occupied seat ord
   }
   assert.deepEqual(view(state).actions.map(({ id }) => id), ['draw', 'settle']);
   assert.deepEqual((view(state).details as unknown as RiskTable).seats.map(({ numbers }) => numbers), [[3], [4], [6]]);
-  assert.deepEqual(view(state).notices, [{ id: 1, kind: 'draw', value: 3 }]);
-  assert.deepEqual(view(state, 1).notices, [{ id: 2, kind: 'draw', value: 4 }]);
+  assert.deepEqual(view(state).notices?.map(({ actorId, kind, value }) => [actorId, kind, value]),
+    [['a', 'draw', 3], ['b', 'draw', 4], ['c', 'draw', 6]]);
+  assert.deepEqual(view(state, 1).notices, view(state).notices);
+  assert.equal((view(state).details as unknown as RiskTable).lastDrawActorId, 'c');
 });
 
 test('protection is consumed by a repeated draw, cannot stack and leaves the old point card intact', () => {
@@ -61,12 +63,12 @@ test('protection is consumed by a repeated draw, cannot stack and leaves the old
   state = apply(state, { type: 'draw' });
   assert.deepEqual(state.players[0].numbers, [6]);
   assert.equal(state.players[0].shield, false);
-  assert.deepEqual(view(state).notices, [{ id: 1, kind: 'protected', value: 6 }]);
-  assert.deepEqual(view(state, 1).notices, []);
+  assert.deepEqual(view(state).notices, [{ id: 1, kind: 'protected', value: 6, actorId: 'a' }]);
+  assert.deepEqual(view(state, 1).notices, view(state).notices);
   state = apply(state, { type: 'draw' });
   assert.equal(state.players[1].status, 'busted');
   assert.deepEqual(state.players[1].numbers, []);
-  assert.deepEqual(view(state, 1).notices, [{ id: 2, kind: 'busted', value: 6 }]);
+  assert.deepEqual(view(state, 1).notices?.at(-1), { id: 2, kind: 'busted', value: 6, actorId: 'b' });
   state = apply(state, { type: 'draw' });
   assert.equal(state.players[2].shield, true);
   assert.match(state.event, /重复/);
@@ -83,10 +85,10 @@ test('settlement counts only the longest eligible run and one extra maximum for 
   const points = 1 + 2 + 3 + 6 + 7 + 8 + 9 + 9;
   const settled = apply(state, { type: 'settle' });
   assert.equal(settled.players[0].score, points + 4);
-  assert.deepEqual(view(settled).notices, [{ id: 1, kind: 'settled', value: points + 4 }]);
+  assert.deepEqual(view(settled).notices, [{ id: 1, kind: 'settled', value: points + 4, actorId: 'a' }]);
   const timedOut = apply(state, { type: 'timeout' }, 'timeout');
   assert.equal(timedOut.players[0].score, points);
-  assert.deepEqual(view(timedOut).notices, [{ id: 1, kind: 'timed-settlement', value: points }]);
+  assert.deepEqual(view(timedOut).notices, [{ id: 1, kind: 'timed-settlement', value: points, actorId: 'a' }]);
   assert.deepEqual(riskModule.move(state, { type: 'timeout' }, seats[0], context), { ok: false });
 });
 
@@ -98,8 +100,9 @@ test('freeze waits until a free action, bomb leaves its target in play, and forc
   assert.deepEqual(riskModule.move(state, { type: 'target', playerId: seats[0].id }, seats[0], context), { ok: false });
   state = apply(state, { type: 'target', playerId: seats[1].id });
   assert.equal(state.current, 1);
-  assert.deepEqual(view(state).notices, [{ id: 1, kind: 'special', value: 'freeze' }]);
-  assert.equal(view(state, 1).notices?.at(-1)?.kind, 'frozen');
+  assert.deepEqual(view(state, 1).notices, [{ id: 1, kind: 'special', value: 'freeze', actorId: 'a' },
+    { id: 2, kind: 'frozen', actorId: 'a', targetId: 'b' }]);
+  assert.equal((view(state).details as unknown as RiskTable).lastDrawActorId, 'a');
   state = apply(state, { type: 'draw' });
   assert.equal(state.players[1].frozen, true);
   state = apply(state, { type: 'draw' });
@@ -116,7 +119,7 @@ test('freeze waits until a free action, bomb leaves its target in play, and forc
   state = apply(state, { type: 'target', playerId: seats[0].id });
   assert.equal(state.players[0].score, 15);
   assert.equal(state.players[0].status, 'banked');
-  assert.deepEqual(view(state).notices?.at(-1), { id: 8, kind: 'forced-settlement', value: 15 });
+  assert.deepEqual(view(state).notices?.at(-1), { id: 8, kind: 'forced-settlement', value: 15, actorId: 'c', targetId: 'a' });
 });
 
 test('the final card resolves before clockwise banking and the first score reaching 300 ends immediately', () => {
@@ -137,6 +140,30 @@ test('the final card resolves before clockwise banking and the first score reach
   assert.equal(renewed.current, 1);
   assert.equal(renewed.deck.length, 94);
   assert.deepEqual(renewed.players.map(({ score }) => score), [1, 0, 0]);
-  assert.deepEqual(view(renewed).notices, [{ id: 1, kind: 'draw', value: 1 }, { id: 2, kind: 'deck-settlement', value: 1 }]);
+  assert.equal((view(renewed).details as unknown as RiskTable).lastDrawActorId, undefined);
+  assert.deepEqual(view(renewed).notices?.filter(({ actorId }) => actorId === 'a'), [
+    { id: 1, kind: 'draw', value: 1, actorId: 'a' }, { id: 2, kind: 'deck-settlement', value: 1, actorId: 'a' },
+  ]);
   assert.equal(view(apply(renewed, { type: 'draw' }), 1).notices?.at(-1)?.id, 5);
+});
+
+test('automated targets challenge the threatening leader and avoid granting a winning settlement', () => {
+  const players = [
+    { opened: true },
+    { opened: true, numbers: [8, 9, 10], score: 275, shield: true },
+    { opened: true, numbers: [2, 3, 4], score: 14 },
+  ];
+  for (const [card, expected] of [['bomb', 'b'], ['freeze', 'b'], ['settle', 'c']] as const) {
+    const state = apply(round([card, 12], players), { type: 'draw' });
+    const move = riskModule.automation!.choose(view(state), seats[0], context, 'bot');
+    assert.deepEqual(move, { type: 'target', playerId: expected });
+  }
+});
+
+test('older recipient-only events retain their original audience', () => {
+  const state = { ...round([2, 3]), notices: [{ id: 9, recipient: 'a', kind: 'draw', value: 1 }] };
+  assert.deepEqual(view(state).notices, [{ id: 9, kind: 'draw', value: 1 }]);
+  assert.deepEqual(view(state, 1).notices, []);
+  const next = apply(state, { type: 'draw' });
+  assert.deepEqual(view(next, 1).notices, [{ id: 10, kind: 'draw', value: 2, actorId: 'a' }]);
 });

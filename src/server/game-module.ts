@@ -5,15 +5,6 @@ export interface GameSeat {
   readonly seat: number;
 }
 
-interface ReturningSeat extends GameSeat {
-  readonly returned: boolean;
-}
-
-interface CrossSession<State> {
-  readonly absence: 'wait-for-return';
-  restore?(state: State, seats: readonly ReturningSeat[]): State;
-}
-
 export interface GameContext {
   readonly seats: readonly GameSeat[];
   readonly now: number;
@@ -46,7 +37,6 @@ type MoveResult<State> = { ok: true; state: State } | { ok: false };
 export interface GameModule {
   readonly summary: GameSummary;
   readonly options?: readonly GameOptionDefinition[];
-  readonly crossSession?: CrossSession<JsonValue>;
   readonly automation?: GameAutomation<JsonValue>;
   setup(context: GameSetupContext): JsonValue;
   move(state: JsonValue, move: JsonValue, actor: GameSeat, context: GameContext): MoveResult<JsonValue>;
@@ -56,7 +46,6 @@ export interface GameModule {
 
 interface GameRules<State, Move> {
   readonly options?: readonly GameOptionDefinition[];
-  readonly crossSession?: CrossSession<State>;
   readonly automation?: GameAutomation<State>;
   parseState(state: JsonValue): State;
   parseMove(move: JsonValue): Move | undefined;
@@ -67,7 +56,6 @@ interface GameRules<State, Move> {
 }
 
 export function defineGame<State extends JsonValue, Move>(summary: GameSummary, rules: GameRules<State, Move>): GameModule {
-  const continuation = rules.crossSession;
   const automation = rules.automation;
   return {
     summary,
@@ -75,11 +63,6 @@ export function defineGame<State extends JsonValue, Move>(summary: GameSummary, 
     automation: automation && {
       decision: (state, seats) => automation.decision(rules.parseState(state), seats),
       choose: automation.choose,
-    },
-    crossSession: continuation && {
-      absence: continuation.absence,
-      restore: continuation.restore && ((state, seats) =>
-        rules.parseState(continuation.restore!(rules.parseState(state), seats))),
     },
     setup: (context) => rules.setup(context),
     move(state, move, actor, context) {

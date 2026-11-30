@@ -4,7 +4,6 @@ export const limits = {
   passwordMax: 128,
   guestSessionHours: 720,
   accountSessionDays: 90,
-  pausedMatchHours: 720,
 };
 
 export interface Player {
@@ -90,6 +89,12 @@ export interface RoomMember {
   ready: boolean;
   isBot?: boolean;
   online?: boolean;
+  pendingReturn?: boolean;
+}
+
+export interface MatchBinding {
+  matchId: string;
+  presenceGeneration: number;
 }
 
 export interface RoomView {
@@ -107,36 +112,10 @@ export interface RoomView {
   gameOptions?: GameOptions;
   supportsBots?: boolean;
   generation: number;
-  pauseEpoch: number;
+  viewerPresenceGeneration: number;
+  waitingMatchId?: string;
   members: RoomMember[];
   match?: MatchView;
-  continuation?: MatchContinuation;
-}
-
-export type ResumeAction = 'pause' | 'reopen' | 'resume' | 'rotate-resume-invite';
-export type MatchPhase = 'active' | 'paused' | 'reopening';
-
-export interface MatchContinuation {
-  phase: MatchPhase | 'finished';
-  deadline: string | null;
-  viewerReturned: boolean;
-  returned: string[];
-  absence?: 'wait-for-return';
-  canPause: boolean;
-  canRotateInvite: boolean;
-  inviteRevision?: number;
-}
-
-export interface PausedMatch {
-  roomId: string;
-  roomNumber: string;
-  roomName: string;
-  gameId: string;
-  gameName: string;
-  gameVersion: string;
-  phase: 'paused' | 'reopening';
-  deadline: string;
-  available: boolean;
 }
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -158,6 +137,8 @@ export interface GameNotice {
   id: number;
   kind: string;
   value?: JsonValue;
+  actorId?: string;
+  targetId?: string;
 }
 
 export interface GameView {
@@ -180,7 +161,7 @@ export type MatchView = { id: string; status: 'active'; view: GameView; decision
   view: GameView;
   result: Result;
   recordLocally: boolean;
-};
+} | { id: string; status: 'cancelled'; view: GameView };
 
 export interface SmtpSettings {
   enabled: boolean;
@@ -196,7 +177,6 @@ export interface PlatformSettings {
   guestCanJoin: boolean;
   guestSessionHours: number;
   accountSessionDays: number;
-  pausedMatchHours: number;
   smtp: SmtpSettings & { passwordConfigured: boolean };
 }
 
@@ -217,9 +197,4 @@ export interface Results {
 
 export interface OwnResults extends Results {
   viewerId: string;
-}
-
-export interface PausedMatchesPage {
-  viewerId: string;
-  matches: PausedMatch[];
 }

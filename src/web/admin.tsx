@@ -16,7 +16,6 @@ function PermissionForm({ settings }: { settings: PlatformSettings }) {
         guestCanJoin: data.has('guestCanJoin'),
         guestSessionHours: Number(field(data, 'guestSessionHours')),
         accountSessionDays: Number(field(data, 'accountSessionDays')),
-        pausedMatchHours: Number(field(data, 'pausedMatchHours')),
       });
       return '平台设置已保存。';
     });
@@ -24,7 +23,7 @@ function PermissionForm({ settings }: { settings: PlatformSettings }) {
 
   return <section className="panel form-panel" aria-labelledby="platform-heading">
     <h2 id="platform-heading">游客权限和会话期限</h2>
-    <p className="description">新建会话和此后暂停的对局使用当前期限。已入座的游客可继续使用当前房间。</p>
+    <p className="description">新建会话使用当前期限。已入座的游客可继续使用当前房间。</p>
     <Feedback error={task.error} notice={task.notice} />
     <form onSubmit={submit}>
       <fieldset disabled={task.busy}>
@@ -36,9 +35,6 @@ function PermissionForm({ settings }: { settings: PlatformSettings }) {
           </label>
           <label className="field">账号会话（天）
             <input type="number" inputMode="numeric" name="accountSessionDays" min={1} max={limits.accountSessionDays} required defaultValue={settings.accountSessionDays} />
-          </label>
-          <label className="field">暂停对局（小时）
-            <input type="number" inputMode="numeric" name="pausedMatchHours" min={1} max={limits.pausedMatchHours} required defaultValue={settings.pausedMatchHours} />
           </label>
         </div>
         <button className="primary" type="submit">保存平台设置</button>

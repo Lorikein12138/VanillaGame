@@ -6,7 +6,7 @@ import { fixtureGame, startRoomFixture } from '../fixtures/rooms.ts';
 const account = { email: 'match-browser@example.com', password: 'match-browser-test-password', displayName: '本地战绩验收' };
 
 async function guest(page: Page) {
-  await expect(page.getByText(/欢迎回来，游客/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '创建房间' })).toBeVisible();
 }
 
 async function expectWithinViewport(page: Page) {
@@ -34,20 +34,23 @@ test('plays from two personalized sessions, retries and keeps guest results with
     await Promise.all([page.goto(`${lobby}/${fixtureGame.id}/lobby`), friend.goto(`${lobby}/${fixtureGame.id}/lobby`)]);
     await Promise.all([guest(page), guest(friend)]);
     const session = await friend.request.get(`${lobby}/api/session`).then((response) => response.json()) as Session;
-    await page.getByRole('link', { name: '创建房间' }).click();
-    await page.getByRole('textbox', { name: '房间名称' }).fill('计数验收房');
     await page.getByRole('button', { name: '创建房间' }).click();
+    await page.getByRole('textbox', { name: '房间名称' }).fill('计数验收房');
+    await page.getByRole('dialog', { name: '创建房间' }).getByRole('button', { name: '创建房间' }).click();
     await expect(page.getByRole('heading', { name: '计数验收房' })).toBeVisible();
-    await friend.reload();
+    const publicRooms = friend.getByRole('region', { name: '公开房间' });
+    await publicRooms.getByRole('button', { name: '刷新' }).click();
+    await expect(publicRooms.getByText('1 间可加入')).toBeVisible();
+    await expect(publicRooms.getByRole('link', { name: '计数验收房' })).toBeVisible();
     await friend.getByRole('button', { name: '快速匹配' }).click();
     await friend.getByRole('button', { name: '准备', exact: true }).click();
     const waitingPath = page.url();
-    expect(streams).toHaveLength(1);
+    await expect.poll(() => streams.length).toBe(1);
     await page.getByRole('button', { name: '开始游戏' }).click();
     await expect(board(page)).toContainText(/计数 0.*轮到你.*密签 1-/);
     await expect(board(friend)).toContainText(/计数 0.*等待其他玩家.*密签 2-/);
     await expect(page).toHaveURL(waitingPath.replace('/room/', '/game/'));
-    expect(streams).toHaveLength(1);
+    await expect.poll(() => streams.length).toBe(2);
     await expect(board(page)).not.toContainText('密签 2-');
     await expect(board(friend)).not.toContainText('密签 1-');
     await expect(actions(friend)).toHaveCount(0);
@@ -80,11 +83,47 @@ test('plays from two personalized sessions, retries and keeps guest results with
     await friend.reload();
     await expect(board(friend)).toContainText(/计数 1.*轮到你.*密签 2-/);
     await actions(friend).click();
-    await expect(board(friend)).toContainText('胜利');
-    await expect(board(page)).toContainText('落败');
+    await expect(friend.getByRole('status')).toContainText('胜利');
+    await expect(page.getByRole('status')).toContainText('落败');
     await expect(actions(friend)).toHaveCount(0);
     await friend.reload();
-    await expect(board(friend)).toContainText('胜利');
+    await expect(friend.getByRole('status')).toContainText('胜利');
+    const oldTab = await page.context().newPage();
+    await oldTab.goto(page.url());
+    await expect(oldTab.getByRole('status')).toContainText('落败');
+
+    await page.getByRole('button', { name: '退出游戏' }).click();
+    await expect(page).toHaveURL(waitingPath);
+    await expect(page.getByRole('button', { name: '开始游戏' })).toBeDisabled();
+    await expect(page.getByText('结算中', { exact: true })).toBeVisible();
+    await expect(friend).toHaveURL(waitingPath.replace('/room/', '/game/'));
+    await friend.getByRole('button', { name: '退出游戏' }).click();
+    await expect(friend).toHaveURL(waitingPath);
+    await friend.getByRole('button', { name: '准备', exact: true }).click();
+    await page.getByRole('button', { name: '开始游戏' }).click();
+    await expect(board(page)).toContainText(/计数 0.*轮到你/);
+    const gamePath = waitingPath.replace('/room/', '/game/');
+    await expect(friend).toHaveURL(gamePath);
+    await expect(oldTab.getByRole('dialog', { name: '此局已结束' })).toBeVisible();
+    await oldTab.reload();
+    const closedMatch = oldTab.getByRole('dialog', { name: '此局已结束' });
+    await expect(closedMatch).toBeVisible();
+    await expect(actions(oldTab)).toHaveCount(0);
+    await expect(oldTab).toHaveURL(gamePath);
+    await closedMatch.getByRole('link', { name: '退出游戏' }).click();
+    await expect(board(oldTab)).toContainText(/计数 0.*轮到你/);
+    await oldTab.close();
+    await page.getByRole('button', { name: '退出游戏' }).click();
+    const confirm = page.getByRole('dialog', { name: '确认退出游戏' });
+    await expect(confirm).toContainText('本局不计入战绩');
+    await confirm.getByRole('button', { name: '确认退出' }).click();
+    await expect(page).toHaveURL(`${lobby}/${fixtureGame.id}/lobby`);
+    await expect(friend).toHaveURL(gamePath);
+    await expect(friend.getByRole('heading', { name: '房主已退出，游戏结束' })).toBeVisible();
+    await friend.reload();
+    await expect(friend.getByRole('heading', { name: '房主已退出，游戏结束' })).toBeVisible();
+    await friend.getByRole('link', { name: '退出游戏' }).click();
+    await expect(friend).toHaveURL(`${lobby}/${fixtureGame.id}/lobby`);
 
     await Promise.all([page.goto(resultsPage), friend.goto(resultsPage)]);
     await expect(visibleResults(page)).toHaveCount(1);

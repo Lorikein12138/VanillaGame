@@ -15,9 +15,6 @@ const clock = (room: RoomView) => room.match?.status === 'active' ? room.match.d
 const move = (room: RoomView, action: JsonValue) => ({
   action: 'move', commandId: randomUUID(), expectedRevision: room.revision, move: action,
 });
-const resumeAction = (room: RoomView, action: string) => ({
-  action, commandId: randomUUID(), expectedRevision: room.revision,
-});
 async function snapshot(response: Promise<Response>, status = 200): Promise<RoomView> {
   const result = await response;
   const value = await result.json();
@@ -49,7 +46,7 @@ async function configuredRoom(fixture: Fixture) {
 
 function openEvents(actor: Client, room: RoomView) {
   const controller = new AbortController();
-  const stream = actor.events(room.id, room.generation, controller.signal, room.pauseEpoch);
+  const stream = actor.events(room.id, room.generation, controller.signal);
   return {
     open: () => stream.next(),
     async close() {
@@ -111,32 +108,29 @@ test('one human can play with an AI seat and target selection gets its own autho
   assert.ok(clock(pending)!.remainingMs! >= 29_000 && clock(pending)!.remainingMs! <= 30_000);
   assert.deepEqual(pending.match!.view.actions.map(({ id }) => id), [`target:${bot.id}`]);
 
-  const paused = await snapshot(owner.action(pending, resumeAction(pending, 'pause')));
-  assert.equal(paused.match, undefined);
-  assert.ok(paused.continuation?.returned.includes(bot.id));
-  const pausedClock = await fixture.pool.query('SELECT decision_deadline_at, decision_remaining_ms FROM matches WHERE room_id = $1', [room.id]);
-  assert.equal(pausedClock.rows[0].decision_deadline_at, null);
-  assert.ok(pausedClock.rows[0].decision_remaining_ms > 0);
-  await setTimeout(450);
-  assert.equal((await snapshot(owner.room(room))).revision, paused.revision);
-  const reopened = await snapshot(owner.action(paused, resumeAction(paused, 'reopen')));
-  const afterPause = openEvents(owner, reopened);
-  streams.push(afterPause);
-  await afterPause.open();
-  const resumed = await snapshot(owner.action(reopened, resumeAction(reopened, 'resume')));
-  assert.equal(table(resumed).pending, 'bomb');
-  const resumedTime = Date.parse(clock(resumed)!.deadline) - Date.now();
-  assert.ok(resumedTime > 0 && resumedTime <= pausedClock.rows[0].decision_remaining_ms + 50);
-  assert.ok(clock(resumed)!.remainingMs! > 0 && clock(resumed)!.remainingMs! <= pausedClock.rows[0].decision_remaining_ms);
-
   await fixture.pool.query("UPDATE matches SET decision_deadline_at = clock_timestamp() - interval '1 second' WHERE room_id = $1", [room.id]);
-  const timedOut = await until(() => snapshot(owner.room(room)), (state) => state.revision > resumed.revision);
+  const timedOut = await until(() => snapshot(owner.room(room)), (state) => state.revision > pending.revision);
   assert.equal(table(timedOut).pending, null);
+  assert.equal(clock(timedOut)?.actorId, bot.id);
+  const readBotSchedule = async () => (await fixture.pool.query<{ delay: number; execution: Date }>(`SELECT
+    EXTRACT(EPOCH FROM (bot_execute_at - decision_opened_at))::float8 AS delay, bot_execute_at AS execution
+    FROM matches WHERE room_id = $1`, [room.id])).rows[0];
+  const schedule = await readBotSchedule();
+  assert.ok(schedule.delay >= 1 && schedule.delay <= 3);
+  assert.deepEqual(await readBotSchedule(), schedule);
   assert.deepEqual(table(timedOut).seats.find(({ id }) => id === bot.id)?.numbers.includes(10), true);
+  const { rows: [botTurn] } = await fixture.pool.query('SELECT state FROM matches WHERE room_id = $1', [room.id]);
+  botTurn.state.deck.push('freeze');
+  await fixture.pool.query('UPDATE matches SET state = $2 WHERE room_id = $1', [room.id, JSON.stringify(botTurn.state)]);
   assert.ok((await fixture.pool.query(`SELECT 1 FROM match_commands c JOIN matches m ON m.id = c.match_id
     WHERE m.room_id = $1 AND c.principal_id = $2 AND c.move = '{"type":"timeout"}'::jsonb`, [room.id, room.viewerId])).rowCount);
+  const botTarget = await until(() => snapshot(owner.room(room)), (state) => table(state).pending === 'freeze');
+  assert.equal(clock(botTarget)?.actorId, bot.id);
+  const targetSchedule = await readBotSchedule();
+  assert.ok(targetSchedule.delay >= 1 && targetSchedule.delay <= 3);
+  assert.ok(targetSchedule.execution > schedule.execution);
   await until(() => fixture.pool.query(`SELECT 1 FROM match_commands c JOIN matches m ON m.id = c.match_id
-    WHERE m.room_id = $1 AND c.principal_id = $2`, [room.id, bot.id]), (result) => Boolean(result.rowCount));
+    WHERE m.room_id = $1 AND c.principal_id = $2 AND c.move->>'type' = 'target'`, [room.id, bot.id]), (result) => Boolean(result.rowCount));
 });
 
 test('one remaining browser stream prevents takeover and a truly disconnected seat banks through AI', { timeout: 20_000 }, async (t) => {
@@ -191,19 +185,14 @@ test('an AI win for an absent guest is visible only to original members and is s
   const original = await friend.guest();
   await snapshot(friend.request(`/rooms/${room.id}/join`, 'POST', {}));
   const ready = await snapshot(friend.action(room, { action: 'ready', ready: true }));
-  const started = await snapshot(owner.action(ready, { action: 'start' }));
+  await snapshot(owner.action(ready, { action: 'start' }));
   const { rows: [initial] } = await fixture.pool.query('SELECT state FROM matches WHERE room_id = $1', [room.id]);
   initial.state.current = 1;
   initial.state.players[0].opened = true;
   initial.state.players[1] = { numbers: [8, 9, 10], score: 280, roundPoints: 0, status: 'active', opened: true, shield: false, frozen: false };
   await fixture.pool.query('UPDATE matches SET state = $2, decision_actor_id = $3 WHERE room_id = $1', [room.id, JSON.stringify(initial.state), original.id]);
-  const paused = await snapshot(owner.action(started, resumeAction(started, 'pause')));
-  const reopened = await snapshot(owner.action(paused, resumeAction(paused, 'reopen')));
-  const resumed = await snapshot(owner.action(reopened, resumeAction(reopened, 'resume')));
-  assert.equal(clock(resumed)?.actorId, original.id);
   await fixture.pool.query("UPDATE matches SET decision_opened_at = clock_timestamp() - interval '10 seconds' WHERE room_id = $1", [room.id]);
   const finished = await until(() => snapshot(friend.room(room)), (state) => state.match?.status === 'finished');
-  assert.equal(finished.continuation?.viewerReturned, false);
   assert.equal(finished.match?.status, 'finished');
   assert.equal(finished.match?.result.outcome, 'win');
   assert.equal(finished.match?.recordLocally, true);

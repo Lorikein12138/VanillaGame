@@ -9,7 +9,26 @@ import './risk-300.css';
 
 const illustrations = import.meta.glob<string>('./assets/risk-300/*.webp', { eager: true, import: 'default' });
 
-function noticeText({ kind, value }: GameNotice) {
+function noticeText({ kind, value, actorId, targetId }: GameNotice, names: ReadonlyMap<string, string>) {
+  if (actorId) {
+    const actor = names.get(actorId) ?? '玩家';
+    const target = targetId && (names.get(targetId) ?? '玩家');
+    switch (kind) {
+      case 'draw': return `${actor}抽到 ${value} 点。`;
+      case 'protected': return `${actor}抽到重复的 ${value} 点，消耗一张保护卡。`;
+      case 'busted': return `${actor}抽到重复的 ${value} 点，本轮出局。`;
+      case 'shield': return `${actor}抽到保护卡。`;
+      case 'shield-repeat': return `${actor}抽到重复的保护卡，已弃置。`;
+      case 'special':
+        return value === 'bomb' || value === 'freeze' || value === 'settle' ? `${actor}抽到${riskSpecials[value]}卡。` : undefined;
+      case 'bombed': return `${actor}对${target}使用炸弹卡，清空其手牌。`;
+      case 'frozen': return `${actor}对${target}使用冰冻卡。`;
+      case 'forced-settlement': return `${actor}对${target}使用结算卡，${target}获得 ${value} 分。`;
+      case 'settled': return `${actor}结算了 ${value} 分。`;
+      case 'timed-settlement': return `${actor}行动超时，结算 ${value} 分。`;
+      case 'deck-settlement': return `牌堆已空，${actor}结算 ${value} 分。`;
+    }
+  }
   switch (kind) {
     case 'shield': return '抽到保护卡。';
     case 'shield-repeat': return '抽到重复的保护卡，已弃置。';
@@ -50,9 +69,11 @@ export function useRiskNotices(room: RoomView | undefined) {
     const fresh = history.filter(({ id }) => id > consumed.current!.through);
     consumed.current.through = Math.max(consumed.current.through, newest);
     try { sessionStorage.setItem(key, String(consumed.current.through)); } catch { /* Keep the in-memory cursor. */ }
-    const messages = fresh.map(noticeText).filter(Boolean);
-    // A reconnection may deliver several actions together; keep each strip short.
-    for (let index = 0; index < messages.length; index += 3) push('info', messages.slice(index, index + 3).join('\n'));
+    const names = new Map(room.members.map(({ id, name }) => [id, name]));
+    for (const event of fresh) {
+      const message = noticeText(event, names);
+      if (message) push('info', message);
+    }
   }, [push, room]);
 }
 
@@ -235,8 +256,6 @@ export function RiskScores({ view, room, busy, submit }: GamePanelProps) {
           : seat.frozen ? { label: '冰冻', tone: 'frozen' } : null,
         !member?.isBot && member?.online === false && !own ? { label: 'AI 接管', tone: 'frozen' } : null,
         member?.id === room.hostId ? { label: '房主', tone: 'neutral' } : null,
-        room.pauseEpoch > 0 && room.continuation && !member?.isBot
-          ? { label: room.continuation.returned.includes(seat.id) ? '已回席' : '尚未回席', tone: 'neutral' } : null,
       ];
       return <li key={seat.id} data-current={current} data-target={!!target}
         onPointerEnter={(event) => { if (event.pointerType === 'mouse' && preview?.seatId === seat.id) clearPreviewTimer(); }}
@@ -295,6 +314,7 @@ export function RiskPanel(props: GamePanelProps) {
   const current = table.seats.find(({ id }) => id === room.viewerId);
   const draw = view.actions.find(({ id }) => id === 'draw');
   const settle = view.actions.find(({ id }) => id === 'settle');
+  const lastDrawer = room.members.find(({ id }) => id === table.lastDrawActorId)?.name;
   const pile = <><img src={cardBack} alt="" /><strong>{draw && <>抽一张<br /></>}{table.remaining} 张</strong></>;
   return <div className="risk-table">
     <div className="risk-felt" aria-hidden="true" />
@@ -304,6 +324,7 @@ export function RiskPanel(props: GamePanelProps) {
           : <div className="risk-deck risk-deck-static" role="group" aria-label="剩余牌堆">{pile}</div>}
         <div className="risk-face-up" role="group" aria-label="最近抽到的牌">
           {table.lastCard === null ? <span className="risk-empty-card">翻牌区</span> : <RiskCardFace value={table.lastCard} large />}
+          {table.lastCard !== null && lastDrawer && <span className="risk-last-drawer" title={lastDrawer}>{lastDrawer}</span>}
         </div>
         {settle && <button type="button" className="primary risk-settle" disabled={busy} onClick={() => submit(settle.move)}>结算</button>}
       </div>

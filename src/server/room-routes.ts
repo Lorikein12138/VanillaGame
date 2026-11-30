@@ -7,7 +7,6 @@ import { z } from 'zod';
 import type { JsonValue } from '../shared/platform.ts';
 import type { Auth } from './auth.ts';
 import type { GameCatalog } from './games.ts';
-import { clearExpiredMatches } from './match-resume.ts';
 import { createRoomService } from './rooms.ts';
 import { acquirePresence, clearPresence, releasePresence, waitingDecisions } from './room-automation.ts';
 import { displayName, empty, HttpError, maxRulesRevision, parse, token } from './schemas.ts';
@@ -52,6 +51,10 @@ const versionedCommand = {
   commandId: z.uuid(),
 };
 const streamRevision = z.coerce.number().int().min(0).max(2_147_483_647).optional();
+const presenceGeneration = z.number().int().min(0).max(2_147_483_647);
+const matchBinding = z.strictObject({ matchId: roomId, presenceGeneration: z.coerce.number().pipe(presenceGeneration) });
+const optionalBinding = z.union([matchBinding, z.strictObject({})]).transform(({ matchId, presenceGeneration }) =>
+  typeof matchId === 'string' ? { matchId, presenceGeneration } : undefined);
 const expectedRulesRevision = z.number().int().min(1).max(maxRulesRevision);
 
 const command = z.discriminatedUnion('action', [
@@ -59,14 +62,16 @@ const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('game-options'), expectedRulesRevision, options: z.unknown() }),
   z.strictObject({ action: z.enum(['transfer', 'remove']), playerId: roomId }),
   z.strictObject({ action: z.literal('ready'), ready: z.boolean(), expectedRulesRevision: expectedRulesRevision.optional() }),
-  z.strictObject({ action: z.literal('start'), expectedRulesRevision: expectedRulesRevision.optional() }),
-  z.strictObject({ action: z.enum(['leave', 'invite', 'add-bot']) }),
+  z.strictObject({ action: z.literal('start'), expectedRulesRevision: expectedRulesRevision.optional(), waitingMatchId: roomId.optional() }),
+  z.strictObject({ action: z.literal('leave'), waitingMatchId: roomId.optional() }),
+  z.strictObject({ action: z.enum(['invite', 'add-bot']) }),
   z.strictObject({
     action: z.literal('move'),
     ...versionedCommand,
+    matchId: roomId.optional(),
+    presenceGeneration: presenceGeneration.optional(),
     move: z.custom<JsonValue>(jsonbValue),
   }),
-  z.strictObject({ action: z.enum(['pause', 'reopen', 'resume', 'rotate-resume-invite']), ...versionedCommand }),
 ]);
 
 export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog: GameCatalog) {
@@ -83,11 +88,8 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
   }
 
   function cleanUp() {
-    cleanup ??= clearExpiredMatches(pool).then((ids) => {
-      ids.forEach(publish);
-      return clearPresence(pool);
-    }).catch(() => {
-      app.log.error('Could not clear expired matches');
+    cleanup ??= clearPresence(pool).catch(() => {
+      app.log.error('Could not clear expired room presence');
     }).finally(() => { cleanup = undefined; });
     return cleanup;
   }
@@ -135,11 +137,6 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
     return rooms.myRooms(actor.id, cursor ?? null);
   });
 
-  app.get('/api/me/paused-matches', async (request) => {
-    const actor = await auth.requirePlayer(request);
-    return { viewerId: actor.id, matches: await rooms.pausedMatches(actor.id) };
-  });
-
   app.post('/api/rooms', async (request, reply) => {
     const actor = await auth.requirePlayer(request);
     const input = parse(z.strictObject({ gameId, ...settings }), request.body);
@@ -163,12 +160,13 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
     return room;
   });
 
-  app.post<{ Params: { id: string } }>('/api/rooms/:id/return', async (request) => {
+  app.post<{ Params: { id: string } }>('/api/rooms/:id/exit-game', async (request) => {
     const actor = await auth.requirePlayer(request);
-    parse(empty, request.body);
-    const room = await rooms.returnPublic(actor, parse(roomId, request.params.id));
-    publish(room.id);
-    return room;
+    const id = parse(roomId, request.params.id);
+    const binding = parse(z.strictObject({ matchId: roomId, presenceGeneration: presenceGeneration.optional() }), request.body);
+    const result = await rooms.exitGame(actor, id, binding.matchId, binding.presenceGeneration);
+    publish(id);
+    return result;
   });
 
   app.post('/api/match', async (request) => {
@@ -181,7 +179,7 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
 
   app.get<{ Params: { id: string } }>('/api/rooms/:id', async (request) => {
     const actor = await auth.requirePlayer(request);
-    return rooms.read(parse(roomId, request.params.id), actor.id);
+    return rooms.read(parse(roomId, request.params.id), actor.id, undefined, parse(optionalBinding, request.query));
   });
 
   app.post<{ Params: { id: string } }>('/api/rooms/:id/actions', async (request) => {
@@ -192,10 +190,11 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
     return result;
   });
 
-  app.get<{ Params: { id: string }; Querystring: { generation?: string; epoch?: string } }>('/api/rooms/:id/events', async (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { generation?: string; matchId?: string; presenceGeneration?: string } }>('/api/rooms/:id/events', async (request, reply) => {
     const id = parse(roomId, request.params.id).toLowerCase();
-    const generation = parse(streamRevision, request.query.generation);
-    const epoch = parse(streamRevision, request.query.epoch);
+    const { generation: inputGeneration, ...bindingQuery } = request.query;
+    const generation = parse(streamRevision, inputGeneration);
+    const binding = parse(optionalBinding, bindingQuery);
     const stream = new AbortController();
     let changed = new AbortController();
     const notify = () => changed.abort();
@@ -217,7 +216,7 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
     async function* events() {
       let last = '';
       let observedGeneration = generation;
-      let observedEpoch = epoch;
+      let presenceGeneration: number | undefined;
       const connectionId = randomUUID();
       let lastPresence = 0;
       try {
@@ -225,13 +224,14 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
           // Register each wait before the personalized read so a concurrent commit cannot be missed.
           changed = new AbortController();
           const actor = await auth.requirePlayer(request);
-          let room = await rooms.read(id, actor.id, observedGeneration, observedEpoch);
+          let room = await rooms.read(id, actor.id, observedGeneration, binding);
           observedGeneration = room.generation;
-          observedEpoch = room.pauseEpoch;
-          if (room.supportsBots && room.continuation?.viewerReturned !== false && Date.now() - lastPresence >= 2400) {
+          presenceGeneration ??= room.viewerPresenceGeneration;
+          if (room.supportsBots && room.match?.status !== 'cancelled'
+            && presenceGeneration === room.viewerPresenceGeneration && Date.now() - lastPresence >= 2400) {
             lastPresence = Date.now();
-            await acquirePresence(pool, id, actor.id, connectionId, room.pauseEpoch);
-            room = await rooms.read(id, actor.id, observedGeneration, observedEpoch);
+            await acquirePresence(pool, id, actor.id, connectionId, presenceGeneration);
+            room = await rooms.read(id, actor.id, observedGeneration, binding);
           }
           const match = room.match;
           const decision = match?.status === 'active' ? match.decision : undefined;

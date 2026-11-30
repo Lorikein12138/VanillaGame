@@ -9,12 +9,6 @@ export function focusSection(id: string) {
   section?.scrollIntoView();
 }
 
-const deadlineFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
-
-export function PauseDeadline({ deadline }: { deadline: string }) {
-  return <p>保留至 <time dateTime={deadline}>{deadlineFormat.format(new Date(deadline))}</time></p>;
-}
-
 export function Feedback({ error, notice }: { error?: FeedbackContent; notice?: FeedbackContent }) {
   const push = useNoticeSource();
   useEffect(() => {

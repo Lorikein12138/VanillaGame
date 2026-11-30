@@ -12,7 +12,7 @@ async function createMatch(fixture: Fixture, host: Page, friend?: Page) {
   const players = friend ? [host, friend] : [host];
   await Promise.all(players.map(async (page) => {
     await page.goto(`${origin}/${riskGame.id}/lobby`);
-    await expect(page.getByRole('link', { name: '创建房间' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '创建房间' })).toBeVisible();
   }));
   async function post(page: Page, path: string, data: object) {
     const response = await page.request.post(origin + path, { headers: { origin }, data });
@@ -42,36 +42,49 @@ async function createMatch(fixture: Fixture, host: Page, friend?: Page) {
   return actions;
 }
 
-test('only affected players see personal draw and target notices, with initial state and reload deduplicated', async ({ page, browser }) => {
+test('broadcasts public draws and targets to both players, and keeps only the newest three notices', async ({ page, browser }) => {
   const fixture = await startRoomFixture(true, 'registered');
   const friend = await browser.newPage({ viewport: page.viewportSize()! });
   const ownToast = page.locator('.app-notice');
   const friendToast = friend.locator('.app-notice');
   try {
-    const actions = await createMatch(fixture, page, friend);
+    await createMatch(fixture, page, friend);
     await expect(friend.getByRole('heading', { name: '通知牌桌' })).toBeVisible();
     await expect(ownToast).toHaveCount(0);
     await page.getByRole('button', { name: '抽一张' }).click();
-    await expect(ownToast).toHaveText('抽到 5 点。');
-    await expect(friendToast).toHaveCount(0);
+
+    const firstMessage = /抽到 5 点。/;
+    await expect(ownToast.filter({ hasText: firstMessage })).toHaveCount(1);
+    await expect(friendToast.filter({ hasText: firstMessage })).toHaveCount(1);
+    const lastDraw = (member: Page) => member.getByRole('group', { name: '最近抽到的牌' }).locator('.risk-last-drawer');
+    const hostName = await lastDraw(page).textContent();
+    expect(hostName).toMatch(/游客/);
+    await expect(lastDraw(friend)).toHaveText(hostName!);
     await friend.getByRole('button', { name: '抽一张' }).click();
-    await expect(friendToast).toHaveText('抽到 6 点。');
+    await expect(ownToast.filter({ hasText: '抽到 6 点。' })).toHaveCount(1);
+    await expect(lastDraw(page)).not.toHaveText(hostName!);
+    const friendName = await lastDraw(page).textContent();
     await page.getByRole('button', { name: '抽一张' }).click();
-    await expect(ownToast).toHaveText('抽到冰冻卡。');
+    await expect(ownToast).toHaveCount(3);
+    await expect(ownToast.filter({ hasText: '抽到冰冻卡。' })).toHaveCount(1);
     await page.getByRole('button', { name: /^选择 玩家|^选择 游客/ }).click();
-    await expect(friendToast).toHaveText('你被冰冻，将跳过下次自由行动。');
+    const frozen = `${hostName}对${friendName}使用冰冻卡。`;
+    await expect(friendToast.filter({ hasText: frozen })).toHaveCount(1);
+    await expect(ownToast).toHaveCount(3);
+    await expect(ownToast.filter({ hasText: firstMessage })).toHaveCount(0);
+    await expect(lastDraw(friend)).toHaveText(hostName!);
     await expect(ownToast).toHaveCount(0, { timeout: 4800 });
     await friend.reload();
     await expect(friend.getByRole('heading', { name: '通知牌桌' })).toBeVisible();
     await expect(friendToast).toHaveCount(0);
 
-    await page.getByRole('button', { name: '房间信息' }).click();
-    const details = page.getByRole('dialog', { name: '房间信息' });
+    await page.getByRole('button', { name: '退出游戏' }).click();
+    const details = page.getByRole('dialog', { name: '确认退出游戏' });
     await expect(details).toBeVisible();
     await details.evaluate((element) => { element.style.marginBlockStart = '0'; });
-    await page.route(`**${actions}`, (route) => route.fulfill({ status: 400, json: { message: '暂停请求失败。' } }), { times: 1 });
-    await details.getByRole('button', { name: '暂停并保存' }).click();
-    await expect(ownToast).toHaveText('暂停请求失败。');
+    await page.route('**/exit-game', (route) => route.fulfill({ status: 400, json: { message: '退出请求失败。' } }), { times: 1 });
+    await details.getByRole('button', { name: '确认退出' }).click();
+    await expect(ownToast).toHaveText('退出请求失败。');
     await expect(details).toBeVisible();
     expect(await ownToast.evaluate((notice) => {
       const layer = notice.parentElement!;
@@ -83,7 +96,6 @@ test('only affected players see personal draw and target notices, with initial s
     })).toBe(true);
     await page.keyboard.press('Escape');
     await expect(details).toBeHidden();
-    await expect(ownToast).toBeVisible();
   } finally {
     await Promise.all([page.context().close(), friend.context().close()]);
     fixture.app.server.closeAllConnections();

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import type { GameOptionDefinition, GameOptionValues, ResumeAction, RoomView } from '../src/shared/platform.ts';
+import type { GameOptionDefinition, GameOptionValues, RoomView } from '../src/shared/platform.ts';
 import { createGameCatalog } from '../src/server/games.ts';
 import { jsonBodyLimit, maxRulesRevision } from '../src/server/schemas.ts';
 import { digestToken, newToken } from '../src/server/security.ts';
@@ -43,10 +43,6 @@ function ready(room: RoomView, value = true) {
 
 function start(room: RoomView) {
   return { action: 'start', expectedRulesRevision: room.rulesRevision };
-}
-
-function continuation(room: RoomView, action: ResumeAction) {
-  return { action, commandId: randomUUID(), expectedRevision: room.revision };
 }
 
 test('registers exact-version option metadata and validates complete host saves', { timeout: 25_000 }, async (t) => {
@@ -220,25 +216,13 @@ test('serializes competing one-player saves and opening, and restores the select
   await expectError(owner.action(room, change(saved, currentDefaults)), 409, 'ROOM_LOCKED');
   assert.deepEqual(started.match?.view.details, { ...alternatives[winner], restores: 0 });
   assert.equal(successfulSetups, 1);
-  const paused = await snapshot(owner.action(room, continuation(started, 'pause')));
   const [newDefault, oldDefault] = optionModules('1');
   await fixture.restart([newDefault, { ...oldDefault, setup() { throw new Error('match must restore its persisted state'); } }]);
-  assert.deepEqual(await snapshot(owner.room(room)), { ...paused, game: { ...paused.game, default: false } });
+  assert.deepEqual(await snapshot(owner.room(room)), { ...started, game: { ...started.game, default: false } });
   const newRoom = await create(owner, 1);
   assert.equal(newRoom.game.version, '1');
   assert.deepEqual(newRoom.gameOptions?.values, olderDefaults);
   await expectError(owner.action(newRoom, change(newRoom, edited)), 400, 'INVALID_GAME_OPTIONS');
-  const response = await owner.action(room, continuation(paused, 'reopen'));
-  assert.equal(response.status, 200);
-  const reopened = await response.json() as RoomView;
-  const resumed = await snapshot(owner.action(room, continuation(reopened, 'resume')));
-  assert.equal(resumed.game.version, '2');
-  assert.equal(resumed.match?.id, started.match?.id);
-  assert.equal(resumed.rulesRevision, saved.rulesRevision);
-  assert.deepEqual(resumed.match?.view.details, { ...alternatives[winner], restores: 1 });
-  assert.deepEqual(resumed.gameOptions, saved.gameOptions);
-  assert.deepEqual(await snapshot(owner.room(room)), resumed);
-
   await fixture.restart([newDefault]);
   await expectError(owner.room(room), 409, 'GAME_VERSION_UNAVAILABLE');
 });

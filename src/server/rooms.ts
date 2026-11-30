@@ -11,7 +11,7 @@ import type { MatchState, MoveCommand } from './matches.ts';
 import { HttpError } from './schemas.ts';
 import { digestToken } from './security.ts';
 import { issueRoomInvite, randomRoomCode, roomInviteDigest } from './room-invites.ts';
-import { automationReason } from './room-automation.ts';
+import { automationReason, waitingRoomGrace } from './room-automation.ts';
 import type { AutomationCandidate } from './room-automation.ts';
 
 interface RoomRow {
@@ -34,6 +34,8 @@ interface RoomState extends RoomRow {
   members: (RoomMember & { presenceGeneration: number })[];
   match: MatchState | null;
 }
+
+type LockedRoom = RoomState & { waitingExpired: boolean };
 
 type Invite = { code: string; gameId: string; number: string } | { code: string };
 type Access = { kind: 'direct' | 'member' } | { kind: 'invite'; digest: string; scoped: boolean };
@@ -125,7 +127,10 @@ function requireGuestJoin(allowed: boolean) {
 const availableRooms = `SELECT r.id, r.number, r.game_id, r.game_version, r.name, r.capacity, seats.occupied
   FROM rooms r JOIN game_settings g ON g.game_id = r.game_id AND g.enabled
   CROSS JOIN LATERAL (SELECT count(*)::integer AS occupied FROM room_members WHERE room_id = r.id) seats
-  WHERE r.status = 'waiting' AND r.visibility = 'public' AND seats.occupied < r.capacity`;
+  WHERE r.status = 'waiting' AND r.waiting_idle_deadline_at > statement_timestamp()
+    AND r.visibility = 'public' AND seats.occupied < r.capacity`;
+
+const roomNotExpired = `(r.status <> 'waiting' OR r.waiting_idle_deadline_at > statement_timestamp())`;
 
 export function createRoomService(pool: Pool, catalog: GameCatalog) {
   async function list() {
@@ -145,7 +150,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
       EXISTS (SELECT 1 FROM room_members WHERE room_id = r.id AND principal_id = $3) AS member,
       (SELECT count(*)::integer FROM room_members WHERE room_id = r.id) AS occupied
       FROM rooms r JOIN game_settings g ON g.game_id = r.game_id
-      WHERE r.game_id = $1 AND r.number = $2 AND (r.status <> 'closed' OR EXISTS (
+      WHERE r.game_id = $1 AND r.number = $2 AND ${roomNotExpired} AND (r.status <> 'closed' OR EXISTS (
         SELECT 1 FROM matches m WHERE m.room_id = r.id AND m.cancelled_at IS NOT NULL
       ))`, [gameId, number, actorId]);
     if (!room) throw noRoom();
@@ -162,7 +167,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
       `SELECT r.*, g.enabled, g.disabled_generation, ${memberList}, ${matchSnapshot} FROM rooms r
         JOIN game_settings g ON g.game_id = r.game_id
         ${matchForPlayer}
-        WHERE r.id = $1 AND (r.status <> 'closed' OR m.cancelled_at IS NOT NULL) AND EXISTS (
+        WHERE r.id = $1 AND ${roomNotExpired} AND (r.status <> 'closed' OR m.cancelled_at IS NOT NULL) AND EXISTS (
           SELECT 1 FROM room_members WHERE room_id = r.id AND principal_id = $2
         )`, [id, principalId],
     );
@@ -202,22 +207,24 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
   async function lockRoom(client: PoolClient, id: string, actorId: string) {
     const { rows: [room] } = await client.query<RoomRow>('SELECT * FROM rooms WHERE id = $1 FOR UPDATE', [id]);
     if (!room) return null;
-    // Read seats after the row lock, against the latest committed membership.
-    const { rows: [snapshot] } = await client.query<Pick<RoomState, 'members' | 'match'>>(
-      `SELECT ${memberList}, ${matchSnapshot} FROM rooms r ${matchForPlayer} WHERE r.id = $1`, [id, actorId],
+    // Read seats and check the deadline after the row lock.
+    const { rows: [snapshot] } = await client.query<Pick<LockedRoom, 'members' | 'match' | 'waitingExpired'>>(
+      `SELECT ${memberList}, ${matchSnapshot},
+        (r.status = 'waiting' AND r.waiting_idle_deadline_at <= clock_timestamp()) AS "waitingExpired"
+      FROM rooms r ${matchForPlayer} WHERE r.id = $1`, [id, actorId],
     );
     return { ...room, ...snapshot };
   }
 
-  function verifyAccess(room: RoomState | null, actor: Player, access: Access): asserts room is RoomState {
+  function verifyAccess(room: LockedRoom | null, actor: Player, access: Access): asserts room is LockedRoom {
     const member = room?.members.some((seat) => seat.id === actor.id);
     if (access.kind === 'invite') {
       if (room?.invitation_digest === access.digest && (!access.scoped || room.visibility === 'private')) {
-        if (room.status === 'waiting') return;
+        if (room.status === 'waiting' && !room.waitingExpired) return;
       }
       throw invalidInvite();
     }
-    if (!room || room.status === 'closed') throw noRoom();
+    if (!room || room.status === 'closed' || room.waitingExpired) throw noRoom();
     if (access.kind === 'direct' && room.visibility === 'public') return;
     if (!member) throw noRoom();
   }
@@ -276,6 +283,8 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
     let seat = 1;
     while (used.has(seat)) seat++;
     await client.query('INSERT INTO room_members (room_id, principal_id, seat, ready) VALUES ($1, $2, $3, $4)', [room.id, actor.id, seat, isBot]);
+    if (!isBot) await client.query(`UPDATE rooms SET waiting_idle_deadline_at =
+      GREATEST(waiting_idle_deadline_at, clock_timestamp() + ${waitingRoomGrace}) WHERE id = $1`, [room.id]);
     room.members.push({ id: actor.id, name: actor.displayName, seat, ready: isBot, isBot, presenceGeneration: 0 });
     room.members.sort((first, second) => first.seat - second.seat);
     await revise(client, room);
@@ -319,7 +328,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
         const game = catalog.get(gameId, candidate.game_version);
         if (!game) continue;
         const room = await lockRoom(client, candidate.id, actor.id);
-        if (!room || room.status !== 'waiting' || room.visibility !== 'public'
+        if (!room || room.status !== 'waiting' || room.waitingExpired || room.visibility !== 'public'
           || room.members.length >= room.capacity || room.members.some((member) => member.id === actor.id)) continue;
         await takeSeat(client, room, actor);
         return roomView(room, game, generation, actor.id, catalog);
@@ -535,7 +544,10 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
         if (viewer.pendingReturn) {
           await client.query('UPDATE room_members SET pending_return = false WHERE room_id = $1 AND principal_id = $2', [id, actor.id]);
           viewer.pendingReturn = false;
-          if (room.status !== 'waiting') await client.query("UPDATE rooms SET status = 'waiting' WHERE id = $1", [id]);
+          if (room.status !== 'waiting') await client.query(`UPDATE rooms SET status = 'waiting',
+            waiting_idle_deadline_at = GREATEST(clock_timestamp(), (
+              SELECT max(expires_at) FROM room_presence WHERE room_id = $1
+            )) + ${waitingRoomGrace} WHERE id = $1`, [id]);
           room.status = 'waiting';
           await revise(client, room);
         }
@@ -569,7 +581,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
       JOIN rooms r ON r.id = rm.room_id
       JOIN game_settings g ON g.game_id = r.game_id
       WHERE rm.principal_id = $1 AND ($2::uuid IS NULL OR rm.room_id < $2::uuid)
-        AND r.status IN ('waiting', 'started')
+        AND r.status IN ('waiting', 'started') AND ${roomNotExpired}
       ORDER BY rm.room_id DESC
       LIMIT $3`, [actorId, cursor, pageSize + 1]);
     return {
@@ -586,6 +598,27 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
     };
   }
 
+  function closeExpiredWaitingRooms() {
+    return transaction(pool, async (client) => {
+      const { rows: candidates } = await client.query<{ id: string }>(`SELECT id FROM rooms
+        WHERE status = 'waiting' AND waiting_idle_deadline_at <= statement_timestamp()
+        ORDER BY waiting_idle_deadline_at, id LIMIT 100 FOR UPDATE SKIP LOCKED`);
+      if (!candidates.length) return [];
+      // Use a fresh statement after locking so a committed renewal or start wins over the sweep.
+      const { rows } = await client.query<{ id: string }>(`UPDATE rooms SET status = 'closed', host_id = NULL,
+        invitation_digest = NULL, revision = revision + 1
+        WHERE id = ANY($1::uuid[]) AND status = 'waiting' AND waiting_idle_deadline_at <= clock_timestamp()
+        RETURNING id`, [candidates.map(({ id }) => id)]);
+      const closed = rows.map(({ id }) => id);
+      if (closed.length) {
+        await client.query('DELETE FROM room_members WHERE room_id = ANY($1::uuid[])', [closed]);
+        await client.query(`DELETE FROM principals p WHERE p.bot_room_id = ANY($1::uuid[])
+          AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.room_id = p.bot_room_id)`, [closed]);
+      }
+      return closed;
+    });
+  }
+
   return { list, locate, read, create, progress, join: (actor: Player, id: string) => addMember(actor, id, { kind: 'direct' }),
-    joinInvite, match, command, exitGame, myRooms };
+    joinInvite, match, command, exitGame, myRooms, closeExpiredWaitingRooms };
 }

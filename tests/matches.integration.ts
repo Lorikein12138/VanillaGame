@@ -23,12 +23,14 @@ async function snapshot(awaited: Promise<Response>, status = 200): Promise<RoomV
 const exitGame = (actor: ReturnType<typeof client>, room: RoomView) =>
   actor.request(`/rooms/${room.id}/exit-game`, 'POST', { matchId: room.match!.id });
 
-test('migration closes paused rooms and keeps already active and completed data', { timeout: 25_000 }, async (t) => {
+test('migration closes paused and abandoned rooms and keeps recent leases, active and completed data', { timeout: 25_000 }, async (t) => {
   const host = randomUUID();
   const guest = randomUUID();
   const token = 'g'.repeat(43);
   const phases = ['paused', 'reopening', 'active', 'finished'] as const;
   const ids = phases.map(() => ({ room: randomUUID(), match: randomUUID() }));
+  const abandonedWaiting = randomUUID();
+  const recentlyConnected = randomUUID();
   const state = { count: 0, marks: ['house', 'guest'], serverOnly: 'fixture-server-only' };
   const fixture = await startRoomFixture(false, roomFixtureModules, async (pool) => {
     const names = ['001_foundation', '002_rooms', '003_matches', '004_match_resume', '005_game_options',
@@ -43,6 +45,14 @@ test('migration closes paused rooms and keeps already active and completed data'
     await pool.query("INSERT INTO sessions (token_digest, principal_id, expires_at) VALUES ($1, $2, now() + interval '1 hour')",
       [digestToken(token), guest]);
     await pool.query('INSERT INTO game_settings (game_id, enabled) VALUES ($1, true)', [fixtureGame.id]);
+    await pool.query(`INSERT INTO rooms (id, number, game_id, game_version, name, capacity, visibility, host_id, created_at)
+      VALUES ($1, 'BBBBBBBBBBBBBBB1', $3, $4, '离线等待房', 2, 'public', $5, now() - interval '1 day'),
+        ($2, 'BBBBBBBBBBBBBBB2', $3, $4, '近期连接的等待房', 2, 'public', $5, now() - interval '1 day')`,
+    [abandonedWaiting, recentlyConnected, fixtureGame.id, fixtureGame.version, host]);
+    await pool.query('INSERT INTO room_members (room_id, principal_id, seat) VALUES ($1, $3, 1), ($2, $3, 1)',
+      [abandonedWaiting, recentlyConnected, host]);
+    await pool.query(`INSERT INTO room_presence (room_id, principal_id, connection_id, expires_at)
+      VALUES ($1, $2, $3, now() - interval '1 minute')`, [recentlyConnected, host, randomUUID()]);
     for (const [index, phase] of phases.entries()) {
       const { room, match } = ids[index];
       const isPaused = phase === 'paused' || phase === 'reopening';
@@ -77,6 +87,36 @@ test('migration closes paused rooms and keeps already active and completed data'
   assert.equal(finished.match?.status, 'finished');
   assert.equal(finished.match.result.gameName, '再探一步');
   assert.equal(finished.members.filter(({ pendingReturn }) => pendingReturn).length, 2);
+  assert.deepEqual((await fixture.pool.query(`SELECT status FROM rooms WHERE id IN ($1, $2) ORDER BY number`,
+    [abandonedWaiting, recentlyConnected])).rows, [{ status: 'closed' }, { status: 'waiting' }]);
+});
+
+test('expiry leaves an active match alone, grants time on return and preserves completed results', { timeout: 25_000 }, async (t) => {
+  const fixture = await startRoomFixture();
+  t.after(fixture.close);
+  const { admin, visitor } = await setupClients(fixture.origin);
+  const { room } = await waitingRoom(admin, visitor);
+  let frame = await snapshot(admin.action(room, { action: 'start' }));
+  assert.equal(frame.match?.status, 'active');
+  const expire = () => fixture.pool.query(`UPDATE rooms SET waiting_idle_deadline_at = now() - interval '1 day' WHERE id = $1`, [room.id]);
+  await expire();
+  await fixture.restart();
+  assert.equal((await snapshot(admin.room(room))).match?.status, 'active');
+
+  frame = await snapshot(admin.action(room, move(frame)));
+  frame = await snapshot(visitor.action(room, move(frame)));
+  assert.equal(frame.match?.status, 'finished');
+  assert.equal((await snapshot(exitGame(admin, frame))).status, 'waiting');
+  assert.equal((await fixture.pool.query(`SELECT waiting_idle_deadline_at > now() + interval '4 minutes' AS fresh
+    FROM rooms WHERE id = $1`, [room.id])).rows[0].fresh, true);
+  assert.equal((await snapshot(visitor.room(room))).match?.status, 'finished');
+
+  await expire();
+  await fixture.restart();
+  await expectError(visitor.room(room), 404, 'ROOM_NOT_FOUND');
+  assert.deepEqual((await fixture.pool.query('SELECT id FROM matches WHERE room_id = $1', [room.id])).rows, [{ id: frame.match.id }]);
+  assert.deepEqual((await fixture.pool.query('SELECT match_id, outcome FROM result_players WHERE match_id = $1', [frame.match.id])).rows,
+    [{ match_id: frame.match.id, outcome: 'loss' }]);
 });
 
 test('three seats return one at a time, keep their results and start again in the same room', { timeout: 25_000 }, async (t) => {

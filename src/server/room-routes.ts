@@ -90,6 +90,10 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
   function cleanUp() {
     cleanup ??= clearPresence(pool).catch(() => {
       app.log.error('Could not clear expired room presence');
+    }).then(() => rooms.closeExpiredWaitingRooms()).then((closed) => {
+      closed.forEach(publish);
+    }).catch(() => {
+      app.log.error('Could not close expired waiting rooms');
     }).finally(() => { cleanup = undefined; });
     return cleanup;
   }
@@ -227,11 +231,11 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
           let room = await rooms.read(id, actor.id, observedGeneration, binding);
           observedGeneration = room.generation;
           presenceGeneration ??= room.viewerPresenceGeneration;
-          if (room.supportsBots && room.match?.status !== 'cancelled'
+          if ((room.status === 'waiting' || room.waitingMatchId || room.supportsBots) && room.match?.status !== 'cancelled'
             && presenceGeneration === room.viewerPresenceGeneration && Date.now() - lastPresence >= 2400) {
             lastPresence = Date.now();
             await acquirePresence(pool, id, actor.id, connectionId, presenceGeneration);
-            room = await rooms.read(id, actor.id, observedGeneration, binding);
+            if (room.supportsBots) room = await rooms.read(id, actor.id, observedGeneration, binding);
           }
           const match = room.match;
           const decision = match?.status === 'active' ? match.decision : undefined;

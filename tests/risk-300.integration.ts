@@ -65,7 +65,11 @@ test('one human can play with an AI seat and target selection gets its own autho
     await fixture.close();
   });
   const { owner, room } = await configuredRoom(fixture);
+  const idleDeadline = async () => (await fixture.pool.query('SELECT waiting_idle_deadline_at::text AS deadline FROM rooms WHERE id = $1',
+    [room.id])).rows[0].deadline;
+  const initialDeadline = await idleDeadline();
   const added = await snapshot(owner.action(room, { action: 'add-bot' }));
+  assert.equal(await idleDeadline(), initialDeadline, 'a bot seat cannot extend the room deadline');
   assert.equal(added.supportsBots, true);
   const bot = added.members.find(({ isBot }) => isBot)!;
   assert.equal(bot.ready, true);

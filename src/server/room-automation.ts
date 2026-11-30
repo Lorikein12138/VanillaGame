@@ -4,6 +4,7 @@ import { transaction } from './database.ts';
 // The choice clock is owned by the game. These shorter delays only control when AI may act.
 const reconnectGraceMs = 2800;
 const presenceLeaseMs = 7000;
+export const waitingRoomGrace = `interval '5 minutes'`;
 
 export interface AutomationCandidate {
   room_id: string;
@@ -38,13 +39,18 @@ export function acquirePresence(pool: Pool, roomId: string, actorId: string, con
   return transaction(pool, async (client) => {
     // A connection returning ownership and an automated move serialize on the same room.
     await client.query('SELECT id FROM rooms WHERE id = $1 FOR UPDATE', [roomId]);
-    await client.query(`INSERT INTO room_presence (room_id, principal_id, connection_id, expires_at)
+    await client.query(`WITH renewed AS (
+      INSERT INTO room_presence (room_id, principal_id, connection_id, expires_at)
       SELECT rm.room_id, rm.principal_id, $3, clock_timestamp() + $5::integer * interval '1 millisecond'
       FROM room_members rm JOIN rooms r ON r.id = rm.room_id
       JOIN principals p ON p.id = rm.principal_id
       WHERE rm.room_id = $1 AND rm.principal_id = $2 AND r.status <> 'closed' AND p.bot_room_id IS NULL
-        AND rm.presence_generation = $4
-      ON CONFLICT (room_id, principal_id, connection_id) DO UPDATE SET expires_at = EXCLUDED.expires_at`,
+        AND rm.presence_generation = $4 AND (r.status <> 'waiting' OR r.waiting_idle_deadline_at > clock_timestamp())
+      ON CONFLICT (room_id, principal_id, connection_id) DO UPDATE SET expires_at = EXCLUDED.expires_at
+      RETURNING room_id, expires_at
+    )
+    UPDATE rooms r SET waiting_idle_deadline_at = GREATEST(r.waiting_idle_deadline_at, renewed.expires_at + ${waitingRoomGrace})
+    FROM renewed WHERE r.id = renewed.room_id AND r.status = 'waiting'`,
     [roomId, actorId, connectionId, generation, presenceLeaseMs]);
   });
 }

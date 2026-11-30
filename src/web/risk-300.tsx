@@ -164,8 +164,7 @@ export function RiskScores({ view, room, busy, submit }: GamePanelProps) {
         seat.status === 'banked' ? { label: `已结算 +${seat.roundPoints}`, tone: 'settled' }
           : seat.status === 'busted' ? { label: '撞点出局', tone: 'bust' }
           : seat.frozen ? { label: '冰冻', tone: 'frozen' } : null,
-        member?.isBot ? { label: 'AI', tone: 'neutral' }
-          : member?.online === false && !own ? { label: 'AI 接管', tone: 'frozen' } : null,
+        !member?.isBot && member?.online === false && !own ? { label: 'AI 接管', tone: 'frozen' } : null,
         member?.id === room.hostId ? { label: '房主', tone: 'neutral' } : null,
         room.pauseEpoch > 0 && room.continuation && !member?.isBot
           ? { label: room.continuation.returned.includes(seat.id) ? '已回席' : '尚未回席', tone: 'neutral' } : null,

@@ -26,6 +26,7 @@ test('a single visitor opens Risk 300, adds AI and draws an illustrated card', a
     await expect(page).toHaveURL(/\/risk-300\/room\/[A-Z0-9]{16}$/);
     await page.getByRole('button', { name: '添加 AI' }).click();
     await expect(page.getByText('AI 1', { exact: true })).toBeVisible();
+    await expect(page.locator('#room-information').getByText('AI', { exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: '开始游戏' }).click();
     await expect(page).toHaveURL(/\/risk-300\/game\/[A-Z0-9]{16}$/);
     await expect(page.getByRole('navigation', { name: '主要导航' })).toHaveCount(0);
@@ -71,12 +72,13 @@ test('keeps the full board, eight players and every hand card in view while offe
     const { rows } = await fixture.pool.query<{ state: { players: Record<string, unknown>[] } }>(
       'SELECT state FROM matches WHERE room_id = $1', [room.id],
     );
+    const fullHand = Array.from({ length: 12 }, (_, card) => card + 1);
     const lateRound = {
       ...rows[0].state, current: 0, round: 5, pending: 'freeze', winner: null, lastCard: 'freeze',
       event: '1 号位抽到冰冻卡。',
       players: rows[0].state.players.map((player, index) => ({
         ...player, opened: true, status: 'active', frozen: false,
-        numbers: index === 0 ? Array.from({ length: 12 }, (_, card) => card + 1) : [2, 5, 6, 8, 10, 11, 12],
+        numbers: index < 2 ? fullHand.slice(index) : [8, 9, 10, 11, 12],
         shield: index <= 1,
       })),
     };
@@ -106,7 +108,10 @@ test('keeps the full board, eight players and every hand card in view while offe
     const canvas = table.locator('.risk-table');
     const felt = canvas.locator('.risk-felt');
     await expect(page.getByRole('navigation', { name: '主要导航' })).toHaveCount(0);
-    const players = info.getByRole('list', { name: '座位与累计分' }).getByRole('listitem');
+    const scores = info.getByRole('list', { name: '座位与累计分' });
+    const players = scores.getByRole('listitem');
+    await expect(scores.getByText('AI 1', { exact: true })).toBeVisible();
+    await expect(scores.getByText('AI', { exact: true })).toHaveCount(0);
     await expect(players).toHaveCount(8);
     for (const player of await players.all()) await expect(player).toBeInViewport({ ratio: 1 });
     await expect(info.getByRole('button', { name: '选择 AI 7' })).toBeInViewport({ ratio: 1 });
@@ -128,25 +133,27 @@ test('keeps the full board, eight players and every hand card in view while offe
       expect(bounds.width / bounds.height).toBeCloseTo(2 / 3, 1);
     }
     expect(await hand.evaluate((row) => [row.scrollWidth - row.clientWidth, row.scrollHeight - row.clientHeight])).toEqual([0, 0]);
-    expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])).toEqual([
-      page.viewportSize()!.width, page.viewportSize()!.height,
-    ]);
+    const documentSize = () => page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]);
+    const { width, height } = page.viewportSize()!;
+    const viewportSize = [width, height];
+    expect(await documentSize()).toEqual(viewportSize);
     await expect(info.getByRole('progressbar', { name: '行动剩余秒数' })).toBeInViewport({ ratio: 1 });
     await expect(players.first().getByText('当前行动', { exact: true })).toBeVisible();
 
-    const previewButton = info.getByRole('button', { name: '查看AI 1的手牌（8 张）' });
+    const previewButton = info.getByRole('button', { name: '查看AI 1的手牌（12 张）' });
     const preview = page.getByRole('region', { name: 'AI 1的公开手牌' });
+    if (isMobile) await previewButton.tap();
+    else await previewButton.hover();
+    await expect(preview.getByRole('img')).toHaveCount(12);
+    for (const card of await preview.getByRole('img').all()) await expect(card).toBeInViewport({ ratio: 1 });
+    expect(await documentSize()).toEqual(viewportSize);
     if (isMobile) {
-      await previewButton.tap();
-      await expect(preview.getByRole('img')).toHaveCount(8);
-      await info.getByRole('button', { name: '查看AI 2的手牌（7 张）' }).tap();
+      await info.getByRole('button', { name: '查看AI 2的手牌（5 张）' }).tap();
       const second = page.getByRole('region', { name: 'AI 2的公开手牌' });
-      await expect(second.getByRole('img')).toHaveCount(7);
+      await expect(second.getByRole('img')).toHaveCount(5);
       await second.getByRole('button', { name: '关闭手牌预览' }).tap();
       await expect(second).toBeHidden();
     } else {
-      await previewButton.hover();
-      await expect(preview.getByRole('img')).toHaveCount(8);
       await preview.hover();
       await expect(preview).toBeVisible();
       await page.mouse.move(1, 1);

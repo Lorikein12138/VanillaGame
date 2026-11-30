@@ -571,9 +571,9 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
                 <span className="seat-number" aria-label={`${member.seat} 号座`}>{member.seat}</span>
                 <div>
                   <strong>{member.name}{member.id === me?.id ? '（你）' : ''}</strong>
-                  <p className="seat-badge" data-ready={member.id === room.hostId || member.ready}>{member.isBot ? 'AI' : room.pauseEpoch > 0 && continuation
+                  {!member.isBot && <p className="seat-badge" data-ready={member.id === room.hostId || member.ready}>{room.pauseEpoch > 0 && continuation
                     ? `${room.hostId === member.id ? '房主 · ' : ''}${continuation.returned.includes(member.id) ? '已回席' : '尚未回席'}`
-                    : room.hostId === member.id ? '房主' : member.ready ? '已准备' : '未准备'}</p>
+                    : room.hostId === member.id ? '房主' : member.ready ? '已准备' : '未准备'}</p>}
                 </div>
               </div>
               {waiting && isHost && member.id !== me?.id && <div className="room-actions">

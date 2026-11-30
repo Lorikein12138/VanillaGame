@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { limits } from '../shared/platform.ts';
 import type { GameSummary, Player, PublicRoom, RoomView } from '../shared/platform.ts';
 import { api, useQuery, useTask } from './api.ts';
-import { Feedback, Page } from './components.tsx';
+import { Feedback, LoadingButton, LoadingIndicator, Page } from './components.tsx';
 import { gameCover } from './game-art.ts';
 import { RulesDialog } from './game-rules.tsx';
 import { InviteDialog, useJoinAction } from './invite-dialog.tsx';
@@ -66,8 +66,8 @@ function Lobby({ game, player, onPlayer, legacyInvite }: {
         <div className="lobby-actions" role="group" aria-label="大厅操作">
           {player && <>
             <div className="lobby-action lobby-quick-match">
-              <button className="primary" type="button" disabled={joining}
-                onClick={() => void entry.run('match', (playerId, signal) => joinRoom('/match', { gameId: game.id }, playerId, signal))}>快速匹配</button>
+              <LoadingButton className="primary" type="button" disabled={joining} pending={entry.busy === 'match'} progress="正在匹配公开房间…"
+                onClick={() => void entry.run('match', (playerId, signal) => joinRoom('/match', { gameId: game.id }, playerId, signal))}>快速匹配</LoadingButton>
               <p>自动加入有空位的公开房间</p>
             </div>
             <div className="lobby-action">
@@ -92,13 +92,13 @@ function Lobby({ game, player, onPlayer, legacyInvite }: {
           <h2 id="rooms-heading">公开房间</h2>
           {rooms && <span className="description">{rooms.length} 间可加入</span>}
         </div>
-        <button className="soft-button" type="button" disabled={publicRooms.loading} onClick={publicRooms.reload}>刷新</button>
+        <LoadingButton className="soft-button" type="button" disabled={publicRooms.loading} pending={publicRooms.loading && !!rooms}
+          progress="正在刷新公开房间…" onClick={publicRooms.reload}>刷新</LoadingButton>
       </header>
       {!entry.login && <Feedback error={entry.error('match') || entry.error('room') || publicRooms.error} />}
-      {entry.busy === 'match' && <p className="lobby-list-state" role="status">正在匹配公开房间…</p>}
-      {entry.busy === 'room' && <p className="lobby-list-state" role="status">正在加入房间…</p>}
+      {entry.busy === 'room' && <LoadingIndicator className="lobby-list-state" message="正在加入房间…" />}
       {!joining && (entry.showLogin('match') || entry.showLogin('room'))}
-      {publicRooms.loading && <p className="lobby-list-state" role="status">正在读取公开房间…</p>}
+      {publicRooms.loading && !rooms && <LoadingIndicator className="lobby-list-state" message="正在读取公开房间…" />}
       {!publicRooms.loading && rooms?.length === 0 && <p className="lobby-list-state">当前没有等待加入的公开房间。</p>}
       {!!rooms?.length && <ul className="game-list lobby-rooms">
         {rooms.map((room) => <li key={room.id}>
@@ -120,6 +120,6 @@ export function GameLobby({ gameId, ...props }: Omit<Parameters<typeof Lobby>[0]
     if (game) document.title = `${game.name} - 游戏大厅 · VanillaGame`;
   }, [game]);
   if (game) return <Lobby game={game} {...props} />;
-  if (!games.data && !games.error) return <p role="status">正在加载游戏…</p>;
+  if (!games.data && !games.error) return <LoadingIndicator className="route-status" message="正在加载游戏…" />;
   return <Page title="游戏大厅"><Feedback error={games.error || '此游戏目前未开放。'} /></Page>;
 }

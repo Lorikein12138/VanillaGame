@@ -2,7 +2,7 @@ import type { FormEvent } from 'react';
 import { limits } from '../shared/platform.ts';
 import type { Player, Session } from '../shared/platform.ts';
 import { api, field, useTask } from './api.ts';
-import { Feedback, Page } from './components.tsx';
+import { Feedback, LoadingButton, Page } from './components.tsx';
 import { navigationForCurrentPage } from './navigation.ts';
 import { changeSession } from './session.ts';
 
@@ -43,7 +43,7 @@ export function AccountPage({ player, onPlayer }: { player: Player; onPlayer: (p
           <fieldset disabled={task.busy}>
             <label className="field">昵称<input name="displayName" autoComplete="nickname" defaultValue={player.displayName} maxLength={limits.name} required /></label>
             {isAccount && <label className="check-field"><input name="resultsPublic" type="checkbox" defaultChecked={player.resultsPublic} />允许其他人查看我的战绩</label>}
-            <button className="primary" type="submit">{task.busy ? '正在保存…' : '保存资料'}</button>
+            <LoadingButton className="primary" type="submit" pending={task.busy} progress="正在保存资料…">保存资料</LoadingButton>
           </fieldset>
         </form>
       </section>

@@ -2,7 +2,7 @@ import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } f
 import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { AuthView } from './auth-page.tsx';
-import { Feedback, Page } from './components.tsx';
+import { Feedback, LoadingIndicator, Page } from './components.tsx';
 import { ConsoleAccess } from './console-shell.tsx';
 import { NavIcon } from './nav-icon.tsx';
 import { NoticeProvider } from './notices.tsx';
@@ -179,7 +179,7 @@ function ConsoleApp({ route, path }: { route: NonNullable<ReturnType<typeof cons
       <p className="console-help">管理后台暂时无法加载。</p>
       <button className="soft-button" type="button" onClick={() => location.reload()}>重新加载当前页面</button>
     </ConsoleAccess>}>
-      <Suspense fallback={<ConsoleAccess title="管理后台"><p role="status">正在加载后台…</p></ConsoleAccess>}>
+      <Suspense fallback={<ConsoleAccess title="管理后台"><LoadingIndicator message="正在加载后台…" /></ConsoleAccess>}>
         <AdminPage route={route} />
       </Suspense>
     </RouteErrorBoundary>
@@ -199,8 +199,8 @@ function PlayerApp({ url, path }: { url: URL; path: string }) {
   const routeKey = roomRoute ? 'room:' + gameId + ':' + roomNumber
     : inviteLobby ? path.slice(0, -'/invite'.length) + url.search : path + url.search;
   const credentialHash = authView === 'verify' || authView === 'reset' || routeRoot === 'invite' ? url.hash : '';
-  const sessionWait = <p role="status" className="route-status">正在读取会话…</p>;
-  const loadingRoute = <p role="status" className="route-status">正在加载页面…</p>;
+  const sessionWait = <LoadingIndicator className="route-status" message="正在读取会话…" />;
+  const loadingRoute = <LoadingIndicator className="route-status" message="正在加载页面…" />;
   const sessionProblem = <div className="session-retry"><Feedback error={error} /><button className="soft-button" type="button" onClick={retry}>重试</button></div>;
 
   let content;

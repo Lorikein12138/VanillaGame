@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { limits } from '../shared/platform.ts';
 import type { Player, Session } from '../shared/platform.ts';
 import { api, field, useTask } from './api.ts';
-import { Feedback, Page } from './components.tsx';
+import { Feedback, LoadingButton, Page } from './components.tsx';
 import { navigationForCurrentPage } from './navigation.ts';
 import { changeSession } from './session.ts';
 
@@ -93,7 +93,7 @@ export function AuthPage({ view, player, onLogin, modal }: {
             minLength={newPassword ? limits.passwordMin : undefined} maxLength={limits.passwordMax} aria-describedby={newPassword ? 'password-hint' : undefined} required />
           {newPassword && <span className="field-help" id="password-hint">至少 {limits.passwordMin} 个字符。</span>}
         </label>}
-        <button className="primary" type="submit">{task.busy ? '处理中…' : copy.action}</button>
+        <LoadingButton className="primary" type="submit" pending={task.busy} progress="正在处理账号请求…">{copy.action}</LoadingButton>
       </fieldset>
     </form>}
     <div className="form-links">

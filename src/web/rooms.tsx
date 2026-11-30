@@ -1,21 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { GameOptionValues, MatchBinding, Player, RoomView } from '../shared/platform.ts';
 import { ApiError, api, errorText, useTask } from './api.ts';
-import { Feedback, focusSection, Page } from './components.tsx';
+import { Feedback, focusSection, LoadingIndicator, Page } from './components.tsx';
 import { GameOptionsEditor, SavedGameOptions } from './game-options.tsx';
 import { RulesDialog } from './game-rules.tsx';
 import { hasGameInformation, MatchPanel } from './matches.tsx';
 import { RoomSettings } from './room-settings.tsx';
 import { outcomeLabels, rememberResult } from './results.ts';
 import { gameCover } from './game-art.ts';
-import { navigate, navigationForCurrentPage } from './navigation.ts';
-import { useRiskNotices } from './risk-300.tsx';
+import { currentPageGuard, navigate, navigationForCurrentPage } from './navigation.ts';
+import { useRiskNotices } from './risk-notices.ts';
 import { gameUrl, matchQuery, pathSegment, privateInviteUrl, roomUrl } from './routes.ts';
 import { useFocusedGame } from './workbench-mode.ts';
 
 interface RoomEnd { code: string; message: string }
 
-function RoomEnded({ end, backHref }: { end: RoomEnd; backHref: string }) {
+function RoomEnded({ end, backHref, onReopen }: { end: RoomEnd; backHref: string; onReopen?: (href: string) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     dialog.current?.showModal();
@@ -25,7 +25,11 @@ function RoomEnded({ end, backHref }: { end: RoomEnd; backHref: string }) {
     <h2 id="room-ended-title">{end.code === 'GAME_DISABLED' ? '游戏已停用'
       : end.code === 'MATCH_CHANGED' ? '此局已结束' : end.code === 'MATCH_SEAT_EXITED' ? '此连接已退出游戏' : '房间连接已结束'}</h2>
     <Feedback error={end.message} />
-    <a className="primary" href={backHref} data-document-navigation={end.code === 'MATCH_CHANGED' || end.code === 'MATCH_SEAT_EXITED' || undefined}>
+    <a className="primary" href={backHref} onClick={onReopen && ((event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      onReopen(backHref);
+    })}>
       {end.code === 'MATCH_CHANGED' ? '退出游戏' : end.code === 'MATCH_SEAT_EXITED' ? '重新进入'
       : backHref === '/' ? '返回主页' : '返回大厅'}</a>
   </dialog>;
@@ -44,13 +48,14 @@ function atRoom(room: RoomView) {
     : (kind === 'room' || kind === 'game') && pathSegment(scope) === room.game.id && pathSegment(number) === room.number;
 }
 
-function useRoom(id: string, viewerId: string) {
+function useRoom(id: string, viewerId: string, isCurrent: () => boolean, reopen: (href: string) => void) {
   const [room, setRoom] = useState<RoomView & { receivedAt: number }>();
   const [end, setEnd] = useState<RoomEnd>();
   const [reconnecting, setReconnecting] = useState(false);
   const [error, setError] = useState('');
   const [attempt, retry] = useState(0);
   const current = useRef<RoomView>(undefined);
+  const stopped = useRef(false);
   const [binding, setBinding] = useState(() => savedMatch(id, viewerId));
   const currentBinding = useRef(binding);
   const bind = useCallback((next?: PinnedMatch) => {
@@ -59,10 +64,11 @@ function useRoom(id: string, viewerId: string) {
     setBinding(next);
   }, []);
 
+  const belongs = useCallback((snapshot: RoomView) => isCurrent() && !stopped.current && snapshot.viewerId === viewerId
+    && snapshot.id.toLowerCase() === id.toLowerCase() && atRoom(snapshot), [id, isCurrent, viewerId]);
+
   const update = useCallback((snapshot: RoomView) => {
-    const last = current.current;
-    if (snapshot.viewerId !== viewerId || snapshot.id.toLowerCase() !== id.toLowerCase() || !atRoom(snapshot)
-      || (last && snapshot.revision < last.revision)) return;
+    if (!belongs(snapshot) || snapshot.revision < (current.current?.revision ?? 0)) return;
     const existing = currentBinding.current;
     if (existing && (snapshot.match?.id !== existing.matchId || (snapshot.match.status === 'active'
       && snapshot.viewerPresenceGeneration !== existing.presenceGeneration))) return;
@@ -71,19 +77,32 @@ function useRoom(id: string, viewerId: string) {
     });
     current.current = snapshot;
     setRoom({ ...snapshot, receivedAt: performance.now() });
-  }, [bind, id, viewerId]);
+  }, [belongs, bind, id, viewerId]);
 
   const returnToRoom = useCallback((snapshot: RoomView) => {
-    if (!atRoom(snapshot)) return;
-    if (snapshot.status === 'waiting') bind();
+    if (!belongs(snapshot)) return;
+    if (snapshot.status === 'waiting') {
+      if (currentBinding.current && snapshot.waitingMatchId !== currentBinding.current.matchId) return;
+      if (snapshot.revision < (current.current?.revision ?? 0)) {
+        // The exit committed, but the pinned stream has already received newer room changes.
+        reopen(roomUrl(snapshot.game.id, snapshot.number));
+        return;
+      }
+      bind();
+    }
     update(snapshot);
-  }, [bind, update]);
+  }, [belongs, bind, reopen, update]);
 
   useEffect(() => {
     const request = new AbortController();
     let events: EventSource | undefined;
     let streamRetry: number | undefined;
     let streamRetryDelay = 1000;
+
+    function stop(terminal: RoomEnd) {
+      stopped.current = true;
+      setEnd(terminal);
+    }
 
     function closeEvents() {
       window.clearTimeout(streamRetry);
@@ -96,13 +115,13 @@ function useRoom(id: string, viewerId: string) {
     const query = binding ? matchQuery(binding) : '';
     async function load(previousGeneration?: number) {
       const initial = await api<RoomView>(query ? `${path}?${query}` : path, 'GET', undefined, request.signal);
-      if (request.signal.aborted || binding !== currentBinding.current) return;
+      if (!isCurrent() || request.signal.aborted || binding !== currentBinding.current) return;
       if (previousGeneration !== undefined && previousGeneration !== initial.generation) {
-        setEnd({ code: 'GAME_DISABLED', message: '管理员已停用此游戏，房间现已关闭访问。' });
+        stop({ code: 'GAME_DISABLED', message: '管理员已停用此游戏，房间现已关闭访问。' });
         return;
       }
       if (initial.viewerId !== viewerId) {
-        setEnd({ code: 'SESSION_REQUIRED', message: '会话已变化，请重新进入房间。' });
+        stop({ code: 'SESSION_REQUIRED', message: '会话已变化，请重新进入房间。' });
         return;
       }
       update(initial);
@@ -134,12 +153,12 @@ function useRoom(id: string, viewerId: string) {
           if (events === source && binding === currentBinding.current) update(JSON.parse(event.data) as RoomView);
         });
         source.addEventListener('terminal', (event: MessageEvent<string>) => {
-          if (events !== source || binding !== currentBinding.current) return;
+          if (!isCurrent() || events !== source || binding !== currentBinding.current) return;
           closeEvents();
           setReconnecting(false);
           const terminal = JSON.parse(event.data) as RoomEnd;
 
-          if (terminal.code !== 'ROOM_NOT_FOUND' || current.current?.match?.status !== 'finished') setEnd(terminal);
+          if (terminal.code !== 'ROOM_NOT_FOUND' || current.current?.match?.status !== 'finished') stop(terminal);
         });
       }
 
@@ -147,10 +166,10 @@ function useRoom(id: string, viewerId: string) {
     }
 
     function failed(failure: unknown) {
-      if (request.signal.aborted) return;
+      if (!isCurrent() || request.signal.aborted) return;
       if (failure instanceof ApiError && ['GAME_DISABLED', 'GAME_VERSION_UNAVAILABLE', 'INVALID_INPUT', 'ROOM_NOT_FOUND',
         'SESSION_REQUIRED', 'MATCH_CHANGED', 'MATCH_SEAT_EXITED'].includes(failure.code)) {
-        setEnd({ code: failure.code, message: failure.message });
+        stop({ code: failure.code, message: failure.message });
       } else setError(errorText(failure));
     }
 
@@ -159,7 +178,7 @@ function useRoom(id: string, viewerId: string) {
       request.abort();
       closeEvents();
     };
-  }, [binding, id, viewerId, attempt, update]);
+  }, [binding, id, isCurrent, viewerId, attempt, update]);
 
   return { room, update, returnToRoom, end, reconnecting, error, retry: () => { setError(''); retry((current) => current + 1); } };
 }
@@ -192,8 +211,29 @@ interface OptionDraft {
 }
 
 export function RoomPage({ id, player }: { id: string; player: Player }) {
-  const { room, update, returnToRoom, end, reconnecting, error, retry } = useRoom(id, player.id);
-  useRiskNotices(room);
+  const [connection, setConnection] = useState(0);
+  const newest = useRef(connection);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const isCurrent = useCallback(() => mounted.current && newest.current === connection, [connection]);
+  const reopen = useCallback((href: string) => {
+    if (!isCurrent()) return;
+    const next = ++newest.current;
+    const state = { ...history.state };
+    delete state.vanillaGameMatch;
+    history.replaceState(state, '');
+    navigate(href, { replace: true });
+    setConnection(next);
+  }, [isCurrent]);
+  return <ConnectedRoom key={connection} id={id} player={player} reopen={reopen} isCurrent={isCurrent} />;
+}
+
+function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: Player; reopen: (href: string) => void; isCurrent: () => boolean }) {
+  const { room, update, returnToRoom, end, reconnecting, error, retry } = useRoom(id, player.id, isCurrent, reopen);
+  const motion = useRiskNotices(room);
   const [roundTarget, setRoundTarget] = useState<HTMLDivElement | null>(null);
   const [scoresTarget, setScoresTarget] = useState<HTMLDivElement | null>(null);
   const task = useTask();
@@ -249,6 +289,7 @@ export function RoomPage({ id, player }: { id: string; player: Player }) {
     void task.run(async () => {
       const continueHere = navigationForCurrentPage();
       const result = await roomAction<RoomView | { code: string } | { left: true }>({ action, ...input });
+      if (!isCurrent()) return;
       if ('left' in result) continueHere(backHref, { replace: true });
       else if ('code' in result) setInviteCode(result.code);
       else {
@@ -289,21 +330,21 @@ export function RoomPage({ id, player }: { id: string; player: Player }) {
 
   const intro = room && `${room.game.name} / ${room.visibility === 'public' ? '公开房间' : '私密房间'}`;
   if (end || !room) return <Page title={title} intro={intro} backHref={backHref} backLabel={backHref === '/' ? '主页' : '大厅'}>
-    {end ? <RoomEnded end={end} backHref={backHref} /> : <>
+    {end ? <RoomEnded end={end} backHref={backHref} onReopen={oldMatch ? reopen : undefined} /> : <>
       <Feedback error={error || task.error} />
       {error && <button className="soft-button" type="button" onClick={retry}>重新连接</button>}
-      {!error && <p role="status">正在读取房间…</p>}
+      {!error && <LoadingIndicator message="正在读取房间…" />}
     </>}
   </Page>;
 
 
-  if (room.match && room.match.status !== 'active') return <MatchEnded room={room} update={returnToRoom} />;
+  if (room.match && room.match.status !== 'active') return <MatchEnded room={room} update={returnToRoom} reopen={reopen} isCurrent={isCurrent} />;
 
   if (waiting) return <Page title={title} intro={intro} backHref={backHref} backLabel="大厅"
     titleAction={<button className="soft-button room-leave" type="button" disabled={busy}
       onClick={() => run('leave', { waitingMatchId: room.waitingMatchId })}>退出房间</button>}>
     <p className="description room-address">房间号 {room.number}</p>
-    <div className="waiting-layout">
+    <div className="waiting-layout phase-enter">
       <section className="panel waiting-seats" aria-labelledby="room-seats">
         <header className="section-heading">
           <h2 id="room-seats">座位</h2>
@@ -379,9 +420,9 @@ export function RoomPage({ id, player }: { id: string; player: Player }) {
     </div>
   </Page>;
 
-  return <div className="room-workspace" data-fixed-table={showGameInformation || undefined} data-phase="playing">
+  return <div className="room-workspace phase-enter" data-fixed-table={showGameInformation || undefined} data-phase="playing">
     {room.match && <MatchPanel key={room.match.id} room={room} match={room.match}
-      receivedAt={room.receivedAt} update={update} roundTarget={roundTarget} scoresTarget={scoresTarget} />}
+      receivedAt={room.receivedAt} update={update} roundTarget={roundTarget} scoresTarget={scoresTarget} motion={motion} />}
     <aside className="room-drawer" id="room-information" tabIndex={-1} aria-labelledby="room-title">
       <header className="room-drawer-header">
         <h1 id="room-title" title={title}>{title}</h1>
@@ -389,14 +430,14 @@ export function RoomPage({ id, player }: { id: string; player: Player }) {
           {showGameInformation
             ? <button className="text-button" type="button" popoverTarget="game-room-details">房间信息</button>
             : room.match && <button className="text-button match-information-link" type="button" onClick={() => focusSection('game-table')}>返回牌桌</button>}
-          {room.match && <GameExit room={room} update={returnToRoom} />}
+          {room.match && <GameExit room={room} update={returnToRoom} isCurrent={isCurrent} />}
         </div>
       </header>
       <Feedback error={error || task.error} />
       {error && <button className="soft-button room-retry" type="button" onClick={retry}>重新连接</button>}
       {showGameInformation && <div ref={setRoundTarget} />}
       <section className="panel listing room-roster" aria-labelledby="room-seats">
-        <h2 className={showGameInformation ? 'risk-visually-hidden' : undefined} id="room-seats">座位</h2>
+        <h2 className={showGameInformation ? 'loading-text' : undefined} id="room-seats">座位</h2>
         {reconnecting && <p role="status">连接中断，正在重连…</p>}
         {showGameInformation ? <div ref={setScoresTarget} /> : <ul className="seat-list">
           {room.members.map((member) => <li key={member.id}>{member.seat} 号座 · {member.name}</li>)}
@@ -422,7 +463,7 @@ export function RoomPage({ id, player }: { id: string; player: Player }) {
   </div>;
 }
 
-function GameExit({ room, update }: { room: RoomView; update(snapshot: RoomView): void }) {
+function GameExit({ room, update, isCurrent }: { room: RoomView; update(snapshot: RoomView): void; isCurrent(): boolean }) {
   const confirmation = useRef<HTMLDialogElement>(null);
   const task = useTask();
   const isHost = room.hostId === room.viewerId;
@@ -439,6 +480,7 @@ function GameExit({ room, update }: { room: RoomView; update(snapshot: RoomView)
           const result = await api<RoomView | { left: true }>(`/rooms/${room.id}/exit-game`, 'POST', {
             matchId: room.match!.id, presenceGeneration: room.viewerPresenceGeneration,
           });
+          if (!isCurrent()) return;
           if ('left' in result) continueHere(gameUrl(room.game.id), { replace: true });
           else {
             confirmation.current?.close();
@@ -450,7 +492,9 @@ function GameExit({ room, update }: { room: RoomView; update(snapshot: RoomView)
   </>;
 }
 
-function MatchEnded({ room, update }: { room: RoomView; update(snapshot: RoomView): void }) {
+function MatchEnded({ room, update, reopen, isCurrent }: {
+  room: RoomView; update(snapshot: RoomView): void; reopen(href: string): void; isCurrent(): boolean;
+}) {
   const task = useTask();
   const match = room.match!;
   const result = match.status === 'finished' ? match.result : undefined;
@@ -460,7 +504,7 @@ function MatchEnded({ room, update }: { room: RoomView; update(snapshot: RoomVie
   }, [result, recordLocally, room.viewerId]);
   const lobby = gameUrl(room.game.id);
   const cover = gameCover(room.game);
-  return <div className="page match-ended-page">
+  return <div className="page match-ended-page phase-enter">
     <section className="panel match-ended-panel" aria-labelledby="match-ended-heading">
       {cover && <img className="lobby-cover" src={cover} alt="" />}
       <div>
@@ -470,13 +514,15 @@ function MatchEnded({ room, update }: { room: RoomView; update(snapshot: RoomVie
         {match.status === 'cancelled' ? <a className="primary" href={lobby}>退出游戏</a>
           : <button className="primary" type="button" disabled={task.busy} onClick={() => void task.run(async () => {
             const continueHere = navigationForCurrentPage();
+            const isSamePage = currentPageGuard();
             const priorPath = location.pathname;
             try {
               const result = await api<RoomView>(`/rooms/${room.id}/exit-game`, 'POST', { matchId: match.id });
               update(result);
             } catch (error) {
+              if (!isCurrent()) return;
               if (error instanceof ApiError && error.code === 'MATCH_CHANGED') {
-                if (location.pathname === priorPath) location.replace(roomUrl(room.game.id, room.number));
+                if (isSamePage() && location.pathname === priorPath) reopen(roomUrl(room.game.id, room.number));
               } else if (error instanceof ApiError && error.code === 'ROOM_NOT_FOUND') {
                 continueHere(lobby, { replace: true });
               } else throw error;

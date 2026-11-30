@@ -1,6 +1,6 @@
 import type { OwnResults, Player, Results } from '../shared/platform.ts';
 import { useQuery } from './api.ts';
-import { Feedback, Page } from './components.tsx';
+import { Feedback, LoadingIndicator, Page } from './components.tsx';
 import { localResults, mergeResults, outcomeLabels } from './results.ts';
 import { resultsUrl } from './routes.ts';
 
@@ -9,7 +9,7 @@ const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeS
 function ResultPanel({ data, error, personal }: { data?: Results; error?: string; personal?: boolean }) {
   return <div className={personal ? 'personal-results-list' : 'panel listing'}>
     <Feedback error={error} />
-    {!data && !error && <p role="status">正在读取战绩…</p>}
+    {!data && !error && <LoadingIndicator message="正在读取战绩…" />}
     {data?.results.length === 0 && <p className={personal ? 'list-empty' : undefined}>暂无对局记录。</p>}
     {data && data.results.length > 0 && <ul className="results-list">
       {data.results.map((result) => <li key={result.matchId}>

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { MyRoomsPage } from '../shared/platform.ts';
 import { ApiError, api, errorText } from './api.ts';
-import { Feedback, Page } from './components.tsx';
+import { Feedback, LoadingButton, LoadingIndicator, Page } from './components.tsx';
 import { roomUrl } from './routes.ts';
 
 function MyRoomsPanel({ viewerId }: { viewerId: string }) {
-  const [request, setRequest] = useState<{ cursor: string | null } | null>({ cursor: null });
+  const [request, setRequest] = useState<{ cursor: string | null; action?: '重试' | '加载更多' } | null>({ cursor: null });
   const [data, setData] = useState<MyRoomsPage>();
   const [error, setError] = useState('');
   const [sessionChanged, setSessionChanged] = useState(false);
@@ -39,14 +39,14 @@ function MyRoomsPanel({ viewerId }: { viewerId: string }) {
   function loadMore() {
     if (request) return;
     setError('');
-    setRequest({ cursor: data?.nextCursor ?? null });
+    setRequest({ cursor: data?.nextCursor ?? null, action: error ? '重试' : '加载更多' });
   }
 
   return <section aria-labelledby="my-rooms-heading">
     <h2 id="my-rooms-heading">我的房间</h2>
     <div className="matches-list">
       <Feedback error={error} />
-      {!data && request && !sessionChanged && <p role="status">正在读取我的房间…</p>}
+      {!data && request && !request.action && !sessionChanged && <LoadingIndicator message="正在读取我的房间…" />}
       {sessionChanged && <>
         <Feedback error="当前会话已变化或失效，请重新打开对局页面。" />
         <a className="soft-button" href="/">返回主页</a>
@@ -63,9 +63,10 @@ function MyRoomsPanel({ viewerId }: { viewerId: string }) {
           </a> : <p>{room.availability === 'disabled' ? '此游戏已停用' : '原游戏版本暂不可用'}</p>}
         </li>)}
       </ul>}
-      {(error || data?.nextCursor) && <button type="button" className="soft-button" disabled={!!request} onClick={loadMore}>
-        {request ? '正在加载…' : error ? '重试' : '加载更多'}
-      </button>}
+      {(error || data?.nextCursor || request?.action) && <LoadingButton type="button" className="soft-button"
+        disabled={!!request} pending={!!request} progress="正在读取我的房间…" onClick={loadMore}>
+        {request?.action ?? (error ? '重试' : '加载更多')}
+      </LoadingButton>}
     </div>
   </section>;
 }

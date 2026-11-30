@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import type { Results, Session } from '../../src/shared/platform.ts';
+import type { Results, RoomView, Session } from '../../src/shared/platform.ts';
 import { fixtureGame, startRoomFixture } from '../fixtures/rooms.ts';
 
 const account = { email: 'match-browser@example.com', password: 'match-browser-test-password', displayName: '本地战绩验收' };
@@ -110,8 +110,11 @@ test('plays from two personalized sessions, retries and keeps guest results with
     await expect(closedMatch).toBeVisible();
     await expect(actions(oldTab)).toHaveCount(0);
     await expect(oldTab).toHaveURL(gamePath);
+    await oldTab.evaluate(() => { document.body.dataset.reentryDocument = 'original'; });
     await closedMatch.getByRole('link', { name: '退出游戏' }).click();
     await expect(board(oldTab)).toContainText(/计数 0.*轮到你/);
+    await expect(oldTab.locator('body')).toHaveAttribute('data-reentry-document', 'original');
+    await expect(closedMatch).toHaveCount(0);
     await oldTab.close();
     await page.getByRole('button', { name: '退出游戏' }).click();
     const confirm = page.getByRole('dialog', { name: '确认退出游戏' });
@@ -159,6 +162,185 @@ test('plays from two personalized sessions, retries and keeps guest results with
     await expect(page.getByText('暂无对局记录。')).toBeVisible();
   } finally {
     await Promise.all([friendContext.close(), page.context().close()]);
+    await fixture.close();
+  }
+});
+
+async function startCounterMatch(fixture: Awaited<ReturnType<typeof startRoomFixture>>, owner: Page, friend: Page) {
+  const origin = fixture.origin;
+  await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [fixtureGame.id]);
+  await owner.goto(`${origin}/${fixtureGame.id}/lobby`);
+  await guest(owner);
+  const created = await owner.request.post(origin + '/api/rooms', {
+    headers: { origin }, data: { gameId: fixtureGame.id, name: '历史绑定验收房', visibility: 'public', capacity: 2 },
+  });
+  expect(created.status()).toBe(201);
+  const room = await created.json() as RoomView;
+  const waiting = `${origin}/${fixtureGame.id}/room/${room.number}`;
+  await Promise.all([owner.goto(waiting), friend.goto(waiting)]);
+  await friend.getByRole('button', { name: '准备', exact: true }).click();
+  await owner.getByRole('button', { name: '开始游戏' }).click();
+  return { waiting, roomApi: origin + '/api/rooms/' + room.id };
+}
+
+async function processOldExit(page: Page, roomApi: string, release: () => void) {
+  const oldExit = page.waitForResponse((response) => response.url() === roomApi + '/exit-game');
+  release();
+  await (await oldExit).finished();
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+}
+
+for (const delayed of ['waiting snapshot', 'match changed', 'missing room', 'current waiting refresh'] as const) {
+  const title = delayed === 'current waiting refresh'
+    ? 'returns to the waiting room after the pinned stream moves ahead'
+    : `keeps the new match pinned after an old exit returns a ${delayed}`;
+  test(title, async ({ page, browser, isMobile }) => {
+    const fixture = await startRoomFixture(true);
+    const origin = fixture.origin;
+    const friendContext = await browser.newContext({ viewport: page.viewportSize()!, isMobile, hasTouch: isMobile });
+    const friend = await friendContext.newPage();
+    const secondTab = await page.context().newPage();
+    const release = Promise.withResolvers<void>();
+    const intercepted = Promise.withResolvers<void>();
+    const exitButton = (which: Page) => which.getByRole('button', { name: '退出游戏', exact: true });
+    const move = (which: Page) => which.getByRole('button', { name: '推进验收计数' });
+    try {
+      if (delayed === 'current waiting refresh') await page.addInitScript(() => {
+        const original = window.EventSource;
+        window.EventSource = class extends original {
+          constructor(url: string | URL, options?: EventSourceInit) {
+            super(url, options);
+            this.addEventListener('room', (event: MessageEvent<string>) => {
+              document.body.dataset.exitingRevision = String(JSON.parse(event.data).revision);
+            });
+          }
+        };
+      });
+      const { waiting, roomApi } = await startCounterMatch(fixture, page, friend);
+      await move(page).click();
+      await move(friend).click();
+      await expect(page.getByRole('heading', { name: '游戏结束' })).toBeVisible();
+      const original = (await page.request.get(roomApi).then((response) => response.json()) as RoomView).match!;
+
+      const reads: string[] = [];
+      let exitRevision = 0;
+      page.on('request', (request) => {
+        if (request.method() === 'GET' && new URL(request.url()).pathname === new URL(roomApi).pathname) reads.push(request.url());
+      });
+      await page.route('**/api/rooms/*/exit-game', async (route) => {
+        if (delayed !== 'match changed') {
+          const response = await route.fetch();
+          const snapshot = await response.json() as RoomView;
+          expect(response.status()).toBe(200);
+          expect(snapshot.status).toBe('waiting');
+          exitRevision = snapshot.revision;
+          intercepted.resolve();
+          await release.promise;
+          if (delayed === 'missing room') {
+            await route.fulfill({ status: 404, json: { code: 'ROOM_NOT_FOUND', message: '没有可访问的房间。' } });
+          } else await route.fulfill({ response });
+        } else {
+          intercepted.resolve();
+          await release.promise;
+          const response = await route.fetch();
+          expect(response.status()).toBe(409);
+          expect((await response.json()).code).toBe('MATCH_CHANGED');
+          await route.fulfill({ response });
+        }
+      }, { times: 1 });
+
+      await page.evaluate(() => { document.body.dataset.reentryDocument = 'original'; });
+      await exitButton(page).click();
+      await intercepted.promise;
+      if (delayed === 'match changed') {
+        const separate = await secondTab.request.post(roomApi + '/exit-game', { headers: { origin }, data: { matchId: original.id } });
+        expect(separate.status()).toBe(200);
+      }
+      await exitButton(friend).click();
+      await friend.getByRole('button', { name: '准备', exact: true }).click();
+      if (delayed === 'current waiting refresh') {
+        await expect.poll(() => page.locator('body').getAttribute('data-exiting-revision').then(Number)).toBeGreaterThan(exitRevision);
+        await expect(page.getByRole('heading', { name: '游戏结束' })).toBeVisible();
+        await processOldExit(page, roomApi, release.resolve);
+        await expect(page).toHaveURL(waiting);
+        await expect(page.getByRole('button', { name: '开始游戏' })).toBeEnabled();
+        await expect(page.locator('body')).toHaveAttribute('data-reentry-document', 'original');
+        expect(await page.evaluate(() => history.state?.vanillaGameMatch)).toBeUndefined();
+        expect(reads).toContain(roomApi);
+        return;
+      }
+      await secondTab.goto(waiting);
+      await secondTab.getByRole('button', { name: '开始游戏' }).click();
+      const closed = page.getByRole('dialog', { name: '此局已结束' });
+      await closed.getByRole('link', { name: '退出游戏' }).click();
+      await expect(move(page)).toBeVisible();
+      await expect(page.locator('body')).toHaveAttribute('data-reentry-document', 'original');
+      const current = (await page.request.get(roomApi).then((response) => response.json()) as RoomView).match!;
+      expect(current.id).not.toBe(original.id);
+      expect(await page.evaluate(() => history.state?.vanillaGameMatch?.matchId)).toBe(current.id);
+      await expect.poll(() => reads.some((url) => new URL(url).searchParams.get('matchId') === current.id)).toBe(true);
+      const before = reads.length;
+
+      await processOldExit(page, roomApi, release.resolve);
+      await expect(page).toHaveURL(waiting.replace('/room/', '/game/'));
+      expect(await page.evaluate(() => history.state?.vanillaGameMatch?.matchId)).toBe(current.id);
+      expect(reads).toHaveLength(before);
+      await page.reload();
+      await expect(move(page)).toBeVisible();
+      await expect(closed).toHaveCount(0);
+      expect(await page.evaluate(() => history.state?.vanillaGameMatch?.matchId)).toBe(current.id);
+    } finally {
+      release.resolve();
+      await friendContext.close();
+      await page.context().close();
+      await fixture.close();
+    }
+  });
+}
+
+test('keeps the resumed seat after an old active exit succeeds', async ({ page, browser, isMobile }) => {
+  const fixture = await startRoomFixture(true);
+  const hostContext = await browser.newContext({ viewport: page.viewportSize()!, isMobile, hasTouch: isMobile });
+  const host = await hostContext.newPage();
+  const release = Promise.withResolvers<void>();
+  const intercepted = Promise.withResolvers<void>();
+  try {
+    const { waiting, roomApi } = await startCounterMatch(fixture, host, page);
+    const game = waiting.replace('/room/', '/game/');
+    const pinned = () => page.evaluate(() => history.state?.vanillaGameMatch);
+    await expect(page).toHaveURL(game);
+    const prior = await pinned();
+    await page.evaluate(() => { document.body.dataset.reentryDocument = 'original'; });
+    await page.route('**/api/rooms/*/exit-game', async (route) => {
+      const response = await route.fetch();
+      expect(response.status()).toBe(200);
+      expect((await response.json()).left).toBe(true);
+      intercepted.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await page.getByRole('button', { name: '退出游戏' }).click();
+    await page.getByRole('button', { name: '确认退出' }).click();
+    await intercepted.promise;
+    const ended = page.getByRole('dialog', { name: '此连接已退出游戏' });
+    await ended.getByRole('link', { name: '重新进入' }).click();
+    await expect(page.getByRole('button', { name: '退出游戏' })).toBeVisible();
+    await expect(page.locator('body')).toHaveAttribute('data-reentry-document', 'original');
+    const refreshed = await pinned();
+    expect(refreshed.matchId).toBe(prior.matchId);
+    expect(refreshed.presenceGeneration).toBe(prior.presenceGeneration + 1);
+
+    await processOldExit(page, roomApi, release.resolve);
+    await expect(page).toHaveURL(game);
+    expect(await pinned()).toEqual(refreshed);
+    await expect(ended).toHaveCount(0);
+    await page.getByRole('button', { name: '退出游戏' }).click();
+    await page.getByRole('button', { name: '确认退出' }).click();
+    await expect(page).toHaveURL(`${fixture.origin}/${fixtureGame.id}/lobby`);
+  } finally {
+    release.resolve();
+    await hostContext.close();
+    await page.context().close();
     await fixture.close();
   }
 });

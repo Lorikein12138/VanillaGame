@@ -149,12 +149,138 @@ test('a single visitor opens Risk 300, adds AI and draws an illustrated card', a
     await expect(page.getByRole('navigation', { name: '主要导航' })).toHaveCount(0);
     const play = page.getByRole('region', { name: '对局', exact: true });
     await expect(page.getByRole('progressbar', { name: '行动剩余秒数' })).toBeVisible();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await play.getByRole('button', { name: '抽一张' }).click();
     const revealed = play.locator('.risk-face-up .risk-card img');
     await expect(revealed).toBeVisible();
     await expect.poll(() => revealed.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    await expect(page.locator('.risk-motion')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()?.width);
   } finally {
+    await page.context().close();
+    fixture.app.server.closeAllConnections();
+    await fixture.close();
+  }
+});
+
+test('loads the active table once and animates confirmed draws and target effects', async ({ page, browser, isMobile }) => {
+  const fixture = await startRoomFixture(true, 'registered');
+  const guestContext = await browser.newContext({ viewport: page.viewportSize()!, isMobile, hasTouch: isMobile });
+  const guest = await guestContext.newPage();
+  const origin = fixture.origin;
+  const tableAssets: string[] = [];
+  page.on('request', (request) => {
+    const resource = new URL(request.url()).pathname;
+    if (/\/(?:risk-300-[^/]+\.css|(?:table|back)-[^/]+\.webp)$/.test(resource)) tableAssets.push(resource);
+  });
+  try {
+    await page.addInitScript(() => {
+      const OriginalSource = window.EventSource;
+      window.EventSource = class extends OriginalSource {
+        constructor(url: string | URL, options?: EventSourceInit) {
+          super(url, options);
+          const replay = (event: Event) => {
+            if (this.readyState === EventSource.OPEN) this.dispatchEvent(new MessageEvent('room', { data: (event as CustomEvent<string>).detail }));
+          };
+          window.addEventListener('risk-replay-snapshot', replay);
+          const close = this.close.bind(this);
+          this.close = () => { window.removeEventListener('risk-replay-snapshot', replay); close(); };
+        }
+      };
+    });
+    await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [riskGame.id]);
+    await page.goto(`${origin}/${riskGame.id}/lobby`);
+    await expect(page.getByRole('button', { name: '创建房间' })).toBeVisible();
+    const created = await page.request.post(origin + '/api/rooms', {
+      headers: { origin }, data: { gameId: riskGame.id, name: '动效验收桌', capacity: 2, visibility: 'public' },
+    });
+    expect(created.status()).toBe(201);
+    const room = await created.json() as RoomView;
+    const address = `${origin}/${riskGame.id}/room/${room.number}`;
+    await Promise.all([page.goto(address), guest.goto(address)]);
+    await guest.getByRole('button', { name: '准备', exact: true }).click();
+    const current = await guest.request.get(origin + '/api/session').then((response) => response.json());
+    const guestId: string = current.player.id;
+    const guestName: string = current.player.displayName;
+    const ownerName = room.members.find(({ id }) => id === room.viewerId)!.name;
+    const start = page.getByRole('button', { name: '开始游戏' });
+    await expect(start).toBeEnabled();
+    expect(tableAssets).toEqual([]);
+    await page.evaluate(() => { document.body.dataset.drawDocument = 'original'; });
+    await start.click();
+    await expect(page.getByRole('region', { name: '回合状态' })).toBeVisible();
+    await expect(guest.getByRole('region', { name: '回合状态' })).toBeVisible();
+    expect(tableAssets.filter((entry) => entry.endsWith('.css'))).toHaveLength(1);
+    await expect.poll(() => tableAssets.some((entry) => entry.includes('/back-'))).toBe(true);
+    await expect(page.locator('body')).toHaveAttribute('data-draw-document', 'original');
+
+    const realMove = (clientPage: typeof page) => clientPage.getByRole('button', { name: '抽一张' }).click();
+    const flight = (clientPage: typeof page, card: string) => clientPage.locator(`[data-risk-flight="${card}"]`);
+    const effect = (clientPage: typeof page, name: string, target: string, zone = 'seat') =>
+      clientPage.locator(`[data-risk-effect="${name}"][data-target="${target}"][data-zone="${zone}"]`);
+    const roomApi = origin + '/api/rooms/' + room.id;
+    const readState = async () => (await fixture.pool.query('SELECT state FROM matches WHERE room_id = $1', [room.id])).rows[0].state;
+    const writeState = async (state: object) => {
+      await fixture.pool.query('UPDATE matches SET state = $2 WHERE room_id = $1', [room.id, JSON.stringify(state)]);
+    };
+    const initial = await readState();
+    initial.deck = [12, 'settle', 'freeze', 'bomb', 4, 5];
+    initial.start = initial.current = 0;
+    await fixture.pool.query(`UPDATE matches SET state = $2, decision_actor_id = $3, decision_opened_at = clock_timestamp(),
+      decision_deadline_at = clock_timestamp() + interval '30 seconds' WHERE room_id = $1`,
+    [room.id, JSON.stringify(initial), room.viewerId]);
+    await Promise.all([page.reload(), guest.reload()]);
+    await expect(guest.getByRole('region', { name: '回合状态' })).toBeVisible();
+
+    await realMove(page);
+    await Promise.all([
+      expect(flight(page, '5')).toHaveAttribute('data-destination', 'hand'),
+      expect(flight(guest, '5')).toHaveAttribute('data-destination', 'seat'),
+      expect(flight(page, '5').locator('.risk-motion-turn')).toHaveCSS('animation-name', 'risk-card-flip'),
+    ]);
+    await expect(page.locator('.risk-motion')).toHaveAttribute('aria-hidden', 'true');
+    await expect(page.locator('.risk-motion')).toHaveCSS('pointer-events', 'none');
+    await expect(page.getByRole('region', { name: '我的牌' }).getByRole('img', { name: '5 点' })).toBeVisible();
+    await expect(flight(page, '5')).toHaveCount(0);
+    const replay = await page.request.get(roomApi).then((response) => response.json()) as RoomView;
+    replay.name = '收到重复动效快照';
+    await page.evaluate((detail) => window.dispatchEvent(new CustomEvent('risk-replay-snapshot', { detail })), JSON.stringify(replay));
+    await expect(page.getByRole('heading', { name: replay.name })).toBeVisible();
+    await expect(page.locator('.risk-motion')).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole('region', { name: '我的牌' }).getByRole('img', { name: '5 点' })).toBeVisible();
+    await expect(page.locator('.risk-motion')).toHaveCount(0);
+
+    await realMove(guest);
+    await expect(flight(guest, '4')).toHaveAttribute('data-destination', 'hand');
+    await realMove(page);
+    await expect(flight(page, 'bomb')).toHaveAttribute('data-destination', 'reveal');
+    await page.getByRole('button', { name: `选择 ${guestName}` }).click();
+    await Promise.all([
+      expect(effect(page, 'bombed', guestId)).toBeAttached(),
+      expect(effect(guest, 'bombed', guestId, 'hand')).toBeAttached(),
+    ]);
+    await expect(guest.getByText('暂无手牌')).toBeVisible();
+
+    await realMove(guest);
+    await guest.getByRole('button', { name: `选择 ${ownerName}` }).click();
+    await expect(effect(guest, 'frozen', room.viewerId)).toBeAttached();
+    await realMove(guest);
+    await guest.getByRole('button', { name: `选择 ${ownerName}` }).click();
+    await expect(effect(guest, 'settlement', room.viewerId)).toHaveText('+5');
+
+    const last = await readState();
+    last.players[1].shield = true;
+    last.players[1].numbers = [4];
+    last.deck = [12, 4, 4];
+    await writeState(last);
+    await realMove(guest);
+    await expect(effect(guest, 'protected', guestId, 'hand')).toBeAttached();
+    await realMove(guest);
+    await expect(effect(guest, 'busted', guestId, 'hand')).toBeAttached();
+    await expect(guest.getByRole('heading', { name: /第 2 轮/ })).toBeVisible();
+  } finally {
+    await guestContext.close();
     await page.context().close();
     fixture.app.server.closeAllConnections();
     await fixture.close();

@@ -5,7 +5,7 @@ import type { AdminAccount, AdminSession, ManagedGame, PlatformSettings, SmtpSet
 import { changeAdminSession } from './admin-session.ts';
 import { ApiError, api, errorText, field, useQuery, useTask } from './api.ts';
 import type { FeedbackContent } from './api.ts';
-import { Dropdown, Feedback } from './components.tsx';
+import { Dropdown, Feedback, LoadingButton, LoadingGlyph, LoadingIndicator } from './components.tsx';
 import { ConsoleAccess, ConsoleBrand } from './console-shell.tsx';
 import { currentPageGuard, navigate } from './navigation.ts';
 import { consoleRoutes } from './routes.ts';
@@ -13,7 +13,7 @@ import type { ConsoleSection } from './routes.ts';
 
 function SettingsSection({ title, description, children }: { title: string; description: string; children: ReactNode }) {
   const titleId = useId();
-  return <section className="console-section" aria-labelledby={titleId}>
+  return <section className="console-section phase-enter" aria-labelledby={titleId}>
     <div className="console-section-copy"><h2 id={titleId}>{title}</h2><p>{description}</p></div>
     {children}
   </section>;
@@ -24,13 +24,18 @@ function ConsoleSwitch({ label, checked, status, pending, onToggle }: {
 }) {
   const labelId = useId();
   const stateId = useId();
-  return <button className="console-switch" type="button" role="switch" aria-checked={checked}
-    aria-labelledby={labelId} aria-describedby={stateId} aria-disabled={pending || undefined}
-    onClick={() => { if (!pending) onToggle(); }}>
-    <span id={labelId} className="console-switch-label">{label}</span>
-    <span id={stateId} className="console-switch-state" aria-live="polite">{status}</span>
-    <span className="console-switch-track" aria-hidden="true" />
-  </button>;
+  return <>
+    <button className="console-switch" type="button" role="switch" aria-checked={checked}
+      aria-labelledby={labelId} aria-describedby={stateId} aria-disabled={pending || undefined}
+      onClick={() => { if (!pending) onToggle(); }}>
+      <span id={labelId} className="console-switch-label">{label}</span>
+      <span id={stateId} className="console-switch-state" aria-live="polite">
+        {pending !== undefined && <LoadingGlyph active={pending} />}{status}
+      </span>
+      <span className="console-switch-track" aria-hidden="true" />
+    </button>
+    {pending !== undefined && <span className="loading-text" aria-live="polite" aria-atomic="true">{pending ? '正在保存游客权限…' : ''}</span>}
+  </>;
 }
 
 function GuestPermission({ label, name, initial, request }: {
@@ -53,7 +58,7 @@ function GuestPermission({ label, name, initial, request }: {
     });
   }
   return <div className="console-permission">
-    <ConsoleSwitch label={label} checked={saved} status={task.busy ? '正在保存…' : saved ? '允许' : '禁止'}
+    <ConsoleSwitch label={label} checked={saved} status={saved ? '允许' : '禁止'}
       pending={task.busy} onToggle={toggle} />
     <Feedback error={task.error} notice={task.notice} />
   </div>;
@@ -175,10 +180,11 @@ function MailForm({ settings, recipient, request }: { settings: PlatformSettings
     <SettingsSection title="测试邮件" description="使用已保存的配置发送。">
       <div className="panel console-panel console-mail-test">
         <p>收件邮箱 <span>{recipient}</span></p>
-        <button className="soft-button" type="button" disabled={!stored.enabled || task.busy || test.busy} onClick={() => void test.run(async () => {
+        <LoadingButton className="soft-button" type="button" disabled={!stored.enabled || task.busy || test.busy}
+          pending={test.busy} progress="正在发送测试邮件…" onClick={() => void test.run(async () => {
           await request('/admin/smtp/test', 'POST', {});
           return '测试邮件已发送。';
-        })}>{test.busy ? '正在发送…' : '发送测试邮件'}</button>
+        })}>发送测试邮件</LoadingButton>
         <Feedback error={test.error} notice={test.notice} />
       </div>
     </SettingsSection>
@@ -190,9 +196,9 @@ function GameSettings({ request }: { request: typeof api }) {
   const [updated, setUpdated] = useState<ManagedGame[]>();
   const task = useTask();
   const games = updated ?? catalog.data?.games;
-  return <div className="panel console-panel console-games">
+  return <div className="panel console-panel console-games phase-enter">
     <Feedback error={catalog.error || task.error} notice={task.notice} />
-    {!games && !catalog.error && <p role="status">正在读取游戏模块…</p>}
+    {!games && !catalog.error && <LoadingIndicator message="正在读取游戏模块…" />}
     {catalog.error && <button className="soft-button" type="button" onClick={catalog.reload}>重试读取游戏模块</button>}
     {games?.length === 0 && <p className="description">当前没有安装游戏模块。</p>}
     {games && games.length > 0 && <>
@@ -217,7 +223,7 @@ function SettingsForm({ section, admin, request }: { section: 'platform' | 'mail
   const settings = useQuery<PlatformSettings>('/admin/settings', request);
   return <>
     <Feedback error={settings.error} />
-    {settings.loading && <p role="status">正在读取{sectionTitles[section]}…</p>}
+    {settings.loading && <LoadingIndicator message={`正在读取${sectionTitles[section]}…`} />}
     {settings.error && <button className="soft-button" type="button" onClick={settings.reload}>重试读取{sectionTitles[section]}</button>}
     {settings.data && (section === 'platform'
       ? <PlatformSettingsForm settings={settings.data} request={request} />
@@ -259,7 +265,7 @@ function ConsoleManager({ section, admin, request, onLogout, logoutError }: {
       </nav>
     </header>
     <main className="console-width console-content" ref={main} tabIndex={-1}>
-      <div className="console-page-heading"><h1 className="console-title">{title}</h1><p>{sectionDescriptions[section]}</p></div>
+      <div key={section} className="console-page-heading phase-enter"><h1 className="console-title">{title}</h1><p>{sectionDescriptions[section]}</p></div>
       <Feedback error={logoutError} />
       {section === 'games' ? <GameSettings request={request} />
         : <SettingsForm key={section} section={section} admin={admin} request={request} />}
@@ -287,7 +293,7 @@ function AdminLogin({ expired, onLogin }: { expired: boolean; onLogin: (admin: A
       <fieldset disabled={task.busy}>
         <label className="field">邮箱<input name="email" type="email" autoComplete="username" maxLength={254} required /></label>
         <label className="field">密码<input name="password" type="password" autoComplete="current-password" maxLength={limits.passwordMax} required /></label>
-        <button className="primary" type="submit">{task.busy ? '正在登录…' : '登录后台'}</button>
+        <LoadingButton className="primary" type="submit" pending={task.busy} progress="正在登录管理后台…">登录后台</LoadingButton>
       </fieldset>
     </form>
   </ConsoleAccess>;
@@ -374,7 +380,7 @@ export function AdminPage({ route }: { route: ConsoleSection | 'login' }) {
     });
   }
 
-  if (logout.busy) return <ConsoleAccess title="管理后台"><p role="status">正在退出后台…</p></ConsoleAccess>;
+  if (logout.busy) return <ConsoleAccess title="管理后台"><LoadingIndicator message="正在退出后台…" /></ConsoleAccess>;
   if (status.kind === 'failed') return <ConsoleAccess title="管理后台">
     <Feedback error={status.error} />
     <p className="console-help">暂时无法验证管理员身份。</p>
@@ -388,5 +394,5 @@ export function AdminPage({ route }: { route: ConsoleSection | 'login' }) {
   }} />;
   if (status.kind === 'signed-in' && route !== 'login') return <ConsoleManager section={route} admin={status.admin}
     request={request} onLogout={submitLogout} logoutError={logout.error} />;
-  return <ConsoleAccess title="管理后台"><p role="status">正在验证管理员身份…</p></ConsoleAccess>;
+  return <ConsoleAccess title="管理后台"><LoadingIndicator message="正在验证管理员身份…" /></ConsoleAccess>;
 }

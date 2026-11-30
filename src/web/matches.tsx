@@ -143,9 +143,9 @@ export function MatchPanel({ room, match, update, roundTarget, scoresTarget }: {
     <div className="room-table">
       <section className={presentation ? 'match-panel game-match-panel' : 'panel listing match-panel'}
         id="game-table" tabIndex={-1} aria-labelledby="match-heading">
-        <header className="match-heading">
+        <header className={presentation ? 'risk-visually-hidden' : 'match-heading'}>
           <h2 id="match-heading">对局</h2>
-          <button className="soft-button match-information-link" type="button" onClick={() => focusSection('room-information')}>房间信息</button>
+          {!presentation && <button className="soft-button match-information-link" type="button" onClick={() => focusSection('room-information')}>房间信息</button>}
         </header>
         <Feedback error={task.error} />
         <GamePanel {...props} />

@@ -7,6 +7,18 @@ export const privateInviteUrl = (gameId: string, number: string, code: string) =
   `${roomUrl(gameId, number)}/${encodeURIComponent(code)}`;
 export const resultsUrl = (id: string) => `/results/${encodeURIComponent(id)}`;
 
+export const consoleRoutes = { platform: '/console', games: '/console/games', mail: '/console/mail' } as const;
+export type ConsoleSection = keyof typeof consoleRoutes;
+
+export function consoleRoute(path: string): ConsoleSection | 'login' | undefined {
+  switch (path.replace(/\/$/, '')) {
+    case consoleRoutes.platform: return 'platform';
+    case consoleRoutes.games: return 'games';
+    case consoleRoutes.mail: return 'mail';
+    case '/console/login': return 'login';
+  }
+}
+
 export function matchQuery({ matchId, presenceGeneration }: MatchBinding) {
   return new URLSearchParams({ matchId, presenceGeneration: String(presenceGeneration) }).toString();
 }
@@ -20,6 +32,12 @@ export function canonicalPage(url: URL) {
     url.hash = '';
   }
   if (/^\/(?:my-)?matches\/?$/.test(url.pathname)) url.pathname = '/matches';
+  const consolePage = consoleRoute(url.pathname);
+  if (consolePage) {
+    url.pathname = consolePage === 'login' ? '/console/login' : consoleRoutes[consolePage];
+    url.search = '';
+    url.hash = '';
+  }
   if (url.pathname === '/account') {
     const destination = url.hash === '#my-rooms-heading' ? '/matches' : url.hash === '#results-heading' ? '/results' : null;
     if (destination) {

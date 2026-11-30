@@ -94,7 +94,8 @@ export async function createApp({
     const pages = ['/', '/:gameId/lobby', '/:gameId/lobby/invite', '/:gameId/room/:number',
       '/:gameId/room/:number/:code', '/:gameId/game/:number', '/rooms/:id', '/invite', '/invite/resume', '/account',
       '/matches', '/matches/', '/my-matches', '/my-matches/', '/results',
-      '/login', '/register', '/forgot', '/verify', '/reset', '/results/:playerId', '/console', '/console/', '/console/login', '/console/login/'];
+      '/login', '/register', '/forgot', '/verify', '/reset', '/results/:playerId',
+      '/console', '/console/', '/console/login', '/console/login/', '/console/games', '/console/games/', '/console/mail', '/console/mail/'];
     for (const path of pages) {
       app.get<{ Params: { gameId?: string; code?: string } }>(path, async (request, reply) => {
         if (request.params.gameId === 'api' || request.params.gameId === 'assets') return reply.callNotFound();

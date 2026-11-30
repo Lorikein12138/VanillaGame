@@ -1,0 +1,155 @@
+.console-access {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: clamp(20px, 5vw, 42px) 16px;
+}
+.console-access-inner {
+  display: grid;
+  gap: 24px;
+  width: min(100%, 440px);
+  min-width: 0;
+  padding: clamp(22px, 6vw, 36px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+.console-access-inner > .console-brand { padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.console-brand { display: flex; align-items: center; gap: 9px; min-width: 0; font-weight: 700; letter-spacing: -.025em; }
+.console-brand img { display: block; flex: none; object-fit: contain; }
+.console-access h1 { font-size: clamp(1.8rem, 5vw, 2.5rem); }
+.console-title { font-size: clamp(1.9rem, 5vw, 3rem); }
+.console-access button.primary { width: 100%; }
+.console-help { color: var(--secondary); }
+
+.console-header { border-bottom: 1px solid var(--line); background: var(--paper); }
+.console-width { width: min(100%, 1064px); margin-inline: auto; padding-inline: clamp(16px, 5vw, 30px); }
+.console-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 24px;
+  min-height: 68px;
+  padding-block: 12px 8px;
+}
+.console-identity, .console-session { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; }
+.console-identity-label { padding-inline-start: 14px; border-inline-start: 1px solid var(--line); font-weight: 700; }
+.console-session { font-size: .9rem; }
+.console-session p { color: var(--secondary); min-width: 0; }
+.console-session button, .console-menu a { flex: none; }
+.console-menu { display: flex; flex-wrap: wrap; gap: 0 clamp(14px, 3vw, 28px); }
+.console-menu a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 3px;
+  border-bottom: 2px solid transparent;
+  color: var(--secondary);
+  font-size: .93rem;
+  text-decoration: none;
+}
+.console-menu a:hover { color: var(--action); }
+.console-menu a[aria-current='page'] { border-color: var(--action); color: var(--ink); font-weight: 700; }
+.console-content { display: grid; gap: 0; padding-block: clamp(24px, 6vw, 48px) 48px; }
+.console-content:focus { outline: none; }
+.console-page-heading { min-width: 0; padding-bottom: clamp(24px, 4vw, 32px); }
+.console-page-heading p { margin-top: 8px; color: var(--secondary); }
+.console-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+  min-width: 0;
+  padding-block: clamp(20px, 4vw, 30px);
+  border-top: 1px solid var(--line);
+}
+.console-section-copy h2 { font-size: 1.3rem; }
+.console-section-copy p { margin-top: 6px; color: var(--secondary); font-size: .9rem; }
+.console-panel { padding: clamp(14px, 3vw, 24px); }
+.console-permissions { padding-block: 4px; }
+.console-permission + .console-permission { border-top: 1px solid var(--line); }
+.console-switch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px clamp(6px, 2vw, 12px);
+  width: 100%;
+  min-height: 52px;
+  min-width: 0;
+  padding: 7px 0;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: transparent;
+  color: var(--ink);
+  font-size: .92rem;
+  font-weight: 650;
+  text-align: start;
+}
+.console-switch[aria-disabled='true'] { cursor: wait; }
+.console-switch-label { overflow-wrap: anywhere; }
+.console-switch-state { color: var(--secondary); font-size: .8rem; font-weight: 400; }
+.console-switch-track {
+  display: flex;
+  align-items: center;
+  width: 44px;
+  height: 24px;
+  padding: 2px;
+  border: 1px solid var(--strong-line);
+  border-radius: 999px;
+  background: var(--tint);
+}
+.console-switch-track::before {
+  content: '';
+  display: block;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--strong-line);
+  border-radius: 50%;
+  background: var(--white);
+  transition: transform 140ms ease-out;
+}
+.console-switch[aria-checked='true'] .console-switch-track { border-color: var(--action); background: var(--action); }
+.console-switch[aria-checked='true'] .console-switch-track::before { border-color: var(--white); transform: translateX(20px); }
+.console-switch:hover:not([aria-disabled='true']) .console-switch-track { outline: 1px solid var(--strong-line); outline-offset: 2px; }
+.console-mail-form { display: grid; gap: 24px; }
+.console-mail-form legend { margin-bottom: 6px; padding: 0; font-weight: 700; }
+.console-mail-form fieldset + fieldset { padding-top: 8px; }
+.console-mail-test { display: flex; flex-wrap: wrap; gap: 12px 24px; justify-content: space-between; align-items: center; }
+.console-mail-test p { min-width: 0; color: var(--secondary); }
+.console-mail-test span { color: var(--ink); }
+.console-mail-test button { flex: none; }
+
+.console-games { padding: 0; overflow: hidden; }
+.console-games > p, .console-games > button { margin: 16px; }
+.console-game-list { list-style: none; padding: 0; margin: 0; }
+.console-game-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 16px clamp(14px, 3vw, 24px);
+  overflow-wrap: anywhere;
+}
+.console-game-row + .console-game-row { border-top: 1px solid var(--line); }
+.console-game-row strong { grid-column: 1 / -1; }
+.console-game-row button { grid-column: 1 / -1; }
+.console-game-head { display: none; border-bottom: 1px solid var(--line); background: var(--tint); color: var(--secondary); font-weight: 650; }
+.console-game-label, .console-game-versions { color: var(--secondary); font-size: .9rem; }
+.console-game-state { display: inline-block; padding: 3px 8px; border-radius: 999px; background: var(--tint); font-size: .86rem; }
+.console-game-state[data-enabled='true'] { background: var(--success-paper); color: var(--success); }
+
+@media (min-width: 600px) {
+  .console-content .field-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .console-content .console-smtp-address { grid-template-columns: minmax(0, 2fr) minmax(100px, 1fr); }
+  .console-game-row { grid-template-columns: minmax(0, 2fr) minmax(72px, 1fr) minmax(90px, 1fr) 64px; }
+  .console-game-row strong, .console-game-row button { grid-column: auto; }
+  .console-game-head { display: grid; font-size: .86rem; }
+  .console-game-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@media (min-width: 720px) {
+  .console-section { grid-template-columns: minmax(165px, 220px) minmax(0, 1fr); gap: clamp(22px, 4vw, 46px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .console-switch-track::before { transition: none; }
+}

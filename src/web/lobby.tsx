@@ -5,11 +5,13 @@ import { api, useQuery, useTask } from './api.ts';
 import { Feedback, Page } from './components.tsx';
 import { gameCover } from './game-art.ts';
 import { RulesDialog } from './game-rules.tsx';
+import { InviteDialog, useJoinAction } from './invite-dialog.tsx';
 import { navigationForCurrentPage } from './navigation.ts';
+import { joinRoom } from './room-entry.ts';
 import { RoomSettings } from './room-settings.tsx';
 import { gameUrl, roomUrl } from './routes.ts';
 
-function CreateRoomDialog({ game }: { game: GameSummary }) {
+function CreateRoomDialog({ game, disabled }: { game: GameSummary; disabled: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const lastSuffix = useRef(-1);
   const [roomName, setRoomName] = useState('');
@@ -18,7 +20,7 @@ function CreateRoomDialog({ game }: { game: GameSummary }) {
   useEffect(() => { if (roomName) dialog.current?.showModal(); }, [roomName]);
 
   return <>
-    <button className="soft-button" type="button" aria-haspopup="dialog" onClick={() => {
+    <button className="soft-button" type="button" aria-haspopup="dialog" disabled={disabled} onClick={() => {
       task.clear();
       const suffixCount = 36 ** 4;
       const previous = lastSuffix.current;
@@ -45,16 +47,16 @@ function CreateRoomDialog({ game }: { game: GameSummary }) {
   </>;
 }
 
-function Lobby({ game, player }: { game: GameSummary; player: Player | null }) {
+function Lobby({ game, player, onPlayer, legacyInvite }: {
+  game: GameSummary; player: Player | null; onPlayer: (player: Player | null) => void; legacyInvite?: boolean;
+}) {
   const publicRooms = useQuery<{ rooms: PublicRoom[] }>('/rooms');
-  const joinTask = useTask();
-  const matchTask = useTask();
+  const entry = useJoinAction(player, onPlayer, publicRooms.reload);
   const rooms = publicRooms.data?.rooms.filter((room) => room.game.id === game.id);
   const cover = gameCover(game);
-  async function joinRoom(path: string, input: object) {
-    const continueHere = navigationForCurrentPage();
-    const room = await api<RoomView>(path, 'POST', input);
-    continueHere(roomUrl(room.game.id, room.number, room.status === 'started'));
+  const joining = !!entry.busy;
+  function joinPublicRoom(id: string) {
+    void entry.run('room', (playerId, signal) => joinRoom(`/rooms/${id}/join`, {}, playerId, signal));
   }
   return <div className="lobby">
     <h1>{game.name} - 游戏大厅</h1>
@@ -64,17 +66,17 @@ function Lobby({ game, player }: { game: GameSummary; player: Player | null }) {
         <div className="lobby-actions" role="group" aria-label="大厅操作">
           {player && <>
             <div className="lobby-action lobby-quick-match">
-              <button className="primary" type="button" disabled={matchTask.busy}
-                onClick={() => void matchTask.run(() => joinRoom('/match', { gameId: game.id }))}>快速匹配</button>
+              <button className="primary" type="button" disabled={joining}
+                onClick={() => void entry.run('match', (playerId, signal) => joinRoom('/match', { gameId: game.id }, playerId, signal))}>快速匹配</button>
               <p>自动加入有空位的公开房间</p>
             </div>
             <div className="lobby-action">
-              <CreateRoomDialog game={game} />
+              <CreateRoomDialog game={game} disabled={joining} />
               <p>自定房名、座位和可见范围</p>
             </div>
           </>}
           <div className="lobby-action">
-            <a className="soft-button" href={`${gameUrl(game.id)}/invite`}>使用邀请码</a>
+            <InviteDialog gameId={game.id} player={player} entry={entry} compatibilityHref={legacyInvite ? gameUrl(game.id) : undefined} />
             <p>凭好友给出的邀请码加入</p>
           </div>
         </div>
@@ -92,16 +94,22 @@ function Lobby({ game, player }: { game: GameSummary; player: Player | null }) {
         </div>
         <button className="soft-button" type="button" disabled={publicRooms.loading} onClick={publicRooms.reload}>刷新</button>
       </header>
-      <Feedback error={matchTask.error || publicRooms.error || joinTask.error} />
+      {!entry.login && <Feedback error={entry.error('match') || entry.error('room') || publicRooms.error} />}
+      {entry.busy === 'match' && <p className="lobby-list-state" role="status">正在匹配公开房间…</p>}
+      {entry.busy === 'room' && <p className="lobby-list-state" role="status">正在加入房间…</p>}
+      {!joining && (entry.showLogin('match') || entry.showLogin('room'))}
       {publicRooms.loading && <p className="lobby-list-state" role="status">正在读取公开房间…</p>}
       {!publicRooms.loading && rooms?.length === 0 && <p className="lobby-list-state">当前没有等待加入的公开房间。</p>}
       {!!rooms?.length && <ul className="game-list lobby-rooms">
         {rooms.map((room) => <li key={room.id}>
-          <a href={roomUrl(room.game.id, room.number)}><strong>{room.name}</strong></a><span>{room.occupied} / {room.capacity} 人</span>
-          {player && <button className="soft-button" type="button" disabled={joinTask.busy} onClick={() => void joinTask.run(() => joinRoom(`/rooms/${room.id}/join`, {}))}>加入</button>}
+          <button className="text-button lobby-room-name" type="button" disabled={!player || joining} onClick={() => joinPublicRoom(room.id)}>
+            <strong>{room.name}</strong>
+          </button><span>{room.occupied} / {room.capacity} 人</span>
+          <button className="soft-button" type="button" disabled={!player || joining} onClick={() => joinPublicRoom(room.id)}>加入</button>
         </li>)}
       </ul>}
     </section>
+    {entry.login}
   </div>;
 }
 

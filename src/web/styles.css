@@ -169,6 +169,7 @@ h2 { font-size: clamp(1.3rem, 3vw, 1.62rem); font-weight: 700; letter-spacing: -
 
 .lobby-rooms > li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; border-bottom: 1px solid var(--line); padding-inline: 4px; }
 .lobby-rooms > li + li { border-top: 0; }
+.lobby-rooms .lobby-room-name { justify-content: flex-start; }
 
 .primary, .soft-button, .text-button { display: inline-flex; width: fit-content; max-width: 100%; min-height: 44px; align-items: center; justify-content: center; padding: 9px 15px; border: 1px solid transparent; border-radius: var(--control-radius); font-size: .95rem; font-weight: 600; text-align: center; text-decoration: none; }
 .primary { border-color: var(--action); background: var(--action); color: var(--action-bright); }
@@ -208,7 +209,6 @@ h2 { font-size: clamp(1.3rem, 3vw, 1.62rem); font-weight: 700; letter-spacing: -
 .form-links a, .section-heading a { display: inline-flex; align-items: center; min-height: 44px; }
 .test-mail { margin-top: 21px; padding-top: 16px; border-top: 1px solid var(--line); }
 .test-mail .field-help { margin-top: 7px; }
-.admin-layout { display: grid; gap: 19px; align-items: start; }
 .section-heading { justify-content: space-between; align-items: baseline; }
 .section-heading a { margin-block: -10px 0; font-size: .9rem; }
 
@@ -277,8 +277,8 @@ dialog::backdrop { background: #26252162; }
 .rules-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--line); }
 .rules-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 18px 20px; }
 .rules-content:focus-visible { outline-offset: -4px; }
-.create-room-dialog { width: min(100% - 32px, 490px); max-height: calc(100dvh - 32px); }
-.create-room-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.create-room-dialog, .room-entry-dialog { width: min(100% - 32px, 490px); max-height: calc(100dvh - 32px); }
+.create-room-dialog > header, .room-entry-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .waiting-layout { display: grid; gap: clamp(16px, 3vw, 28px); align-items: start; }
 .waiting-side > .form-panel { width: 100%; }
 .room-leave { justify-self: start; }
@@ -309,7 +309,7 @@ dialog::backdrop { background: #26252162; }
 .room-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .room-controls { display: grid; gap: 10px; margin-top: 16px; }
 .room-controls .room-controls { margin-top: 0; }
-.room-settings > h2, .admin-games > h2 { margin-bottom: 14px; }
+.room-settings > h2 { margin-bottom: 14px; }
 .room-game-settings > .description { margin: 6px 0 14px; }
 .game-option-field { min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
 .game-option-field .check-field { font-weight: 600; }
@@ -357,7 +357,6 @@ dialog::backdrop { background: #26252162; }
 }
 @media (min-width: 768px) {
   .waiting-layout { grid-template-columns: minmax(0, 1.55fr) minmax(270px, 1fr); }
-  .admin-layout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .room-workspace[data-phase='playing'] { grid-template-columns: minmax(0, 1fr) clamp(260px, 25vw, 320px); }
   .room-workspace[data-phase='playing'] .room-drawer { position: sticky; top: 12px; max-height: calc(100dvh - 24px); overflow-y: auto; }
 }

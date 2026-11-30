@@ -152,6 +152,10 @@ test('three seats return one at a time, keep their results and start again in th
 
   const second = await snapshot(exitGame(visitor, frame));
   assert.equal(second.members.filter(({ pendingReturn }) => pendingReturn).length, 1);
+  const removed = await snapshot(owner.action(room, { action: 'remove', playerId: second.members[1].id }));
+  assert.equal(removed.members.length, 2);
+  assert.deepEqual((await snapshot(third.room(room))).match, frame.match);
+  await snapshot(visitor.request(`/rooms/${room.id}/join`, 'POST', {}));
   await snapshot(visitor.action(room, { action: 'ready', ready: true }));
   assert.equal((await snapshot(third.room(room))).match?.status, 'finished');
   const last = await snapshot(exitGame(third, frame));
@@ -190,9 +194,13 @@ test('waiting host departure transfers the room and the new host can cancel an a
   const stream = friend.events(room.id, room.generation, stop.signal);
   assert.equal((await stream.next()).value?.data.match?.status, 'active');
   assert.deepEqual(await (await exitGame(successor, active)).json(), { left: true });
-  const cancelled = (await stream.next()).value?.data;
-  assert.equal(cancelled.match?.status, 'cancelled');
-  assert.equal(cancelled.match?.result, undefined);
+  const cancelled = (await stream.next()).value?.data as RoomView | undefined;
+  assert.ok(cancelled?.match?.status === 'cancelled');
+  assert.equal('result' in cancelled.match, false);
+  assert.deepEqual(cancelled.match.view.actions, []);
+  assert.ok(cancelled.match.view.details);
+  assert.deepEqual(cancelled.match.ending.participants.map(({ seat }) => seat), [2, 3]);
+  assert.ok(Date.parse(cancelled.match.ending.endedAt) >= Date.parse(cancelled.match.ending.startedAt));
   assert.deepEqual(await snapshot(friend.room(room)), cancelled);
   await expectError(owner.room(room), 404, 'ROOM_NOT_FOUND');
   await expectError(owner.request(`/rooms/${room.id}/join`, 'POST', {}), 404, 'ROOM_NOT_FOUND');
@@ -312,7 +320,10 @@ test('persisted actions, personalized streams, retry, atomic settlement and resu
   let rejectSettlement = true;
   const [oldGame, game] = roomFixtureModules;
   const fixture = await startRoomFixture(false, [oldGame, {
-    ...game, result(state, seats) {
+    ...game, view(state, actor, seats) {
+      const view = game.view(state, actor, seats);
+      return { ...view, notices: [{ id: 1, kind: 'private', value: view.details }] };
+    }, result(state, seats) {
       const outcomes = game.result(state, seats);
       return rejectSettlement && outcomes ? outcomes.slice(0, 1) : outcomes;
     },
@@ -394,9 +405,18 @@ test('persisted actions, personalized streams, retry, atomic settlement and resu
   assert.equal(result.match.result.outcome, 'win');
   assert.equal(result.match.result.matchId, stored.id);
   assert.deepEqual(result.match.view.actions, []);
-  assert.equal(result.match.view.details, undefined);
+  checkMark(result, visitorMark, ownerMark);
+  assert.deepEqual(result.match.view.notices, [{ id: 1, kind: 'private', value: { mark: visitorMark } }]);
+  assert.equal(result.match.ending.endedAt, result.match.result.finishedAt);
+  assert.ok(Date.parse(result.match.ending.endedAt) >= Date.parse(result.match.ending.startedAt));
+  assert.deepEqual(result.match.ending.participants, started.members.map(({ id, name, seat }) => ({
+    id, name, seat, isBot: false, outcome: id === visitorPlayer.id ? 'win' : 'loss',
+  })));
+  assert.equal('decision' in result.match, false);
   const ownerEnded = await snapshot(owner.room(room));
   assert.ok(ownerEnded.match?.status === 'finished');
+  checkMark(ownerEnded, ownerMark, visitorMark);
+  assert.deepEqual(ownerEnded.match.ending, result.match.ending);
   assert.equal(ownerEnded.match.recordLocally, false);
   assert.equal(ownerEnded.match.result.outcome, 'loss');
   assert.deepEqual(await snapshot(owner.action(room, retry)), ownerEnded);
@@ -425,6 +445,38 @@ test('persisted actions, personalized streams, retry, atomic settlement and resu
   assert.deepEqual(await resultsFor(visitor), []);
   assert.deepEqual(await resultsFor(outsider, visitorPlayer), []);
   assert.deepEqual((await snapshot(visitor.room(room))).match, result.match);
+
+  await fixture.pool.query(`UPDATE matches SET seat_results = (
+    SELECT jsonb_object_agg(key, value - 'participant') FROM jsonb_each(seat_results)
+  ) WHERE id = $1`, [stored.id]);
+  checkMark(await snapshot(visitor.room(room)), visitorMark, ownerMark);
+  await snapshot(exitGame(owner, ownerEnded));
+  const older = (await snapshot(visitor.room(room))).match;
+  assert.ok(older?.status === 'finished');
+  assert.deepEqual(older.result, result.match.result);
+  assert.equal(older.view.details, undefined);
+  assert.equal(older.ending.participants.every(({ name, seat }) => Boolean(name) && seat === undefined), true);
+});
+
+test('terminal room snapshots report shared wins, draws and completion from persisted outcomes', { timeout: 25_000 }, async (t) => {
+  const [oldGame, game] = roomFixtureModules;
+  let outcome: 'win' | 'draw' | 'completed' = 'win';
+  const fixture = await startRoomFixture(false, [oldGame, {
+    ...game, result: (state, seats) => game.result(state, seats)?.map(({ playerId }) => ({ playerId, outcome })) ?? null,
+  }]);
+  t.after(() => fixture.close());
+  const { owner, visitor } = await setupClients(fixture.origin);
+  for (const current of ['win', 'draw', 'completed'] as const) {
+    outcome = current;
+    const { room } = await waitingRoom(owner, visitor);
+    const started = await snapshot(owner.action(room, { action: 'start' }));
+    const afterFirst = await snapshot(owner.action(room, move(started)));
+    const finished = await snapshot(visitor.action(room, move(afterFirst)));
+    assert.ok(finished.match?.status === 'finished');
+    assert.deepEqual(finished.match.ending.participants.map((participant) => participant.outcome), [current, current]);
+    const refreshed = await snapshot(visitor.room(room));
+    assert.deepEqual(refreshed.match, finished.match);
+  }
 });
 
 test('old started rooms initialize once under their exact version after rollback and restart', { timeout: 25_000 }, async (t) => {

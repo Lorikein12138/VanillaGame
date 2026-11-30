@@ -337,10 +337,22 @@ dialog::backdrop { background: #26252162; }
 .waiting-seats .seat-list > .seat-empty { align-content: center; border-style: dashed; background: var(--paper); color: var(--secondary); }
 .waiting-side { display: grid; gap: 16px; min-width: 0; }
 .room-confirmation p { margin-block: 10px 16px; }
-.match-ended-panel { display: grid; overflow: hidden; max-width: 650px; margin: clamp(16px, 4vw, 40px) auto; }
-.match-ended-panel > div { display: grid; justify-items: start; gap: 10px; padding: clamp(18px, 4vw, 36px); }
-.match-ended-panel > .lobby-cover { max-height: 260px; object-fit: cover; border-radius: 0; }
-.match-ended-panel h1 { font-size: clamp(1.7rem, 5vw, 2.7rem); }
+.match-ended-panel { width: min(calc(100% - 24px), 464px); max-height: calc(100dvh - 24px); padding: 0; overflow: hidden; }
+.match-ended-panel[open] { display: flex; flex-direction: column; }
+.match-ended-panel > :is(header, footer, .match-ended-details) { padding: 12px clamp(14px, 4vw, 24px); }
+.match-ended-panel > header { border-bottom: 1px solid var(--line); }
+.match-ended-panel > footer { display: grid; gap: 8px; border-top: 1px solid var(--line); }
+.match-ended-panel > footer > .primary { justify-self: end; }
+.match-ended-details { display: grid; gap: 14px; overflow-y: auto; overscroll-behavior: contain; }
+.match-ended-summary { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; }
+.match-ended-summary dt, .match-ended-participants small { color: var(--secondary); }
+.match-ended-summary dd { margin: 0; overflow-wrap: anywhere; }
+.match-ended-participants h3 { margin: 0 0 4px; font-size: .95rem; }
+.match-ended-participants ul { margin: 0; padding: 0; list-style: none; }
+.match-ended-participants li { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding-block: 4px; border-top: 1px solid var(--line); }
+.match-ended-participants li > span { min-width: 0; overflow-wrap: anywhere; }
+.match-ended-participants small { display: inline-block; margin-inline: 4px; white-space: nowrap; }
+.match-ended-participants strong { flex: none; font-size: .85rem; }
 .room-workspace { display: grid; align-items: start; min-width: 0; min-height: 100%; }
 .room-table { min-width: 0; min-height: 100%; }
 .room-drawer { min-width: 0; min-height: 100%; padding: clamp(16px, 2vw, 24px); background: var(--paper); }

@@ -406,7 +406,7 @@ test('keeps the full board, eight players and every hand card in view while offe
     await seedRound(lateRound);
     const info = page.locator('#room-information');
     const canvas = table.locator('.risk-table');
-    const felt = canvas.locator('.risk-felt');
+    const felt = page.locator('.room-workspace > .risk-felt');
     await expect(page.getByRole('navigation', { name: '主要导航' })).toHaveCount(0);
     const scores = info.getByRole('list', { name: '座位与累计分' });
     const players = scores.getByRole('listitem');
@@ -421,7 +421,14 @@ test('keeps the full board, eight players and every hand card in view while offe
     const workspaceBounds = (await table.boundingBox())!;
     expect(canvasBounds.width).toBeCloseTo(workspaceBounds.width, 0);
     expect(canvasBounds.height).toBeCloseTo(workspaceBounds.height, 0);
-    expect((await felt.boundingBox())?.height).toBeCloseTo(canvasBounds.height, 0);
+    const feltBounds = (await felt.boundingBox())!;
+    const drawerBounds = (await info.boundingBox())!;
+    for (const area of [canvasBounds, drawerBounds]) {
+      expect(area.x).toBeGreaterThanOrEqual(feltBounds.x);
+      expect(area.y).toBeGreaterThanOrEqual(feltBounds.y);
+      expect(area.x + area.width).toBeLessThanOrEqual(feltBounds.x + feltBounds.width);
+      expect(area.y + area.height).toBeLessThanOrEqual(feltBounds.y + feltBounds.height);
+    }
     const hand = canvas.getByRole('region', { name: '我的牌', exact: true });
     const cards = hand.getByRole('img');
     await expect(cards).toHaveCount(13);
@@ -437,7 +444,11 @@ test('keeps the full board, eight players and every hand card in view while offe
     const { width, height } = page.viewportSize()!;
     const viewportSize = [width, height];
     expect(await documentSize()).toEqual(viewportSize);
-    await expect(info.getByRole('progressbar', { name: '行动剩余秒数' })).toBeInViewport({ ratio: 1 });
+    const timer = table.getByRole('progressbar', { name: '行动剩余秒数' });
+    await expect(timer).toBeInViewport({ ratio: 1 });
+    const timerBounds = (await timer.boundingBox())!;
+    const faceBounds = (await table.getByRole('group', { name: '最近抽到的牌' }).boundingBox())!;
+    expect(timerBounds.y + timerBounds.height).toBeLessThan(faceBounds.y);
     await expect(players.first().getByText('当前行动', { exact: true })).toBeVisible();
 
     const previewButton = info.getByRole('button', { name: '查看AI 1的手牌（12 张）' });
@@ -475,8 +486,20 @@ test('keeps the full board, eight players and every hand card in view while offe
     await page.keyboard.press('Escape');
     await expect(rules).toBeHidden();
     await details.getByRole('button', { name: '关闭', exact: true }).click();
+    if (viewport.width === 320) {
+      await page.setViewportSize({ width: 320, height: 516 });
+      const pilesBounds = (await canvas.locator('.risk-piles').boundingBox())!;
+      const handBounds = (await hand.boundingBox())!;
+      expect(pilesBounds.y + pilesBounds.height).toBeLessThan(handBounds.y);
+      const [shortWidth, shortHeight] = await documentSize();
+      expect(shortWidth).toBe(320);
+      expect(shortHeight).toBeGreaterThan(516);
+      await cards.last().scrollIntoViewIfNeeded();
+      await expect(cards.last()).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    }
     await info.getByRole('button', { name: '选择 AI 7' }).click();
-    await expect(info).toContainText('对8 号位使用冰冻卡');
+    await expect(table.getByRole('region', { name: '回合状态' })).toContainText('对8 号位使用冰冻卡');
 
     await info.getByRole('button', { name: '退出游戏' }).click();
     const confirmation = page.getByRole('dialog', { name: '确认退出游戏' });

@@ -230,14 +230,18 @@ test('supports tap and keyboard, locks pending moves and retries the same comman
     button.click();
     button.click();
   });
-  await expect(friend.getByRole('status')).toContainText('胜利');
-  await expect(page.getByRole('status')).toContainText('落败');
+  await expect(friend.getByRole('dialog', { name: '游戏结束' })).toContainText('你的结果胜利');
+  await expect(page.getByRole('dialog', { name: '游戏结束' })).toContainText('你的结果落败');
   expect(sentByFriend).toHaveLength(2);
-  await expect(hand(page).getByRole('button')).toHaveCount(0);
-  await expect(hand(page)).toHaveCount(0);
+  const retainedCards = room.match!.view.cardPlay!.hand.length - 2;
+  for (const member of [page, friend]) {
+    await expect(board(member)).toBeVisible();
+    await expect(board(member).getByRole('button')).toHaveCount(0);
+    await expect(hand(member).locator('.card-face')).toHaveCount(retainedCards);
+  }
 });
 
-test('cancels on a newer revision or game exit, and refreshes after a stale submission', async ({ page, isMobile, cardRoom: { room, action } }) => {
+test('cancels on a newer revision or game exit, and refreshes after a stale submission', async ({ page, isMobile, cardRoom: { room, action, friend } }) => {
   const input = await pointer(page, isMobile);
   const sent = submissions(page);
   const refreshes: Request[] = [];
@@ -269,7 +273,7 @@ test('cancels on a newer revision or game exit, and refreshes after a stale subm
   await input.end();
   await expect(page.getByRole('alert')).toContainText('对局有更新');
   await expect(board(page)).toContainText('已出牌 0 张 · 整理 2 次');
-  expect(refreshes).toHaveLength(1);
+  await expect.poll(() => refreshes.length).toBe(1);
   expect(sent).toHaveLength(1);
   expectCommand(sent[0], first.revision, playCard(1, 0));
 
@@ -278,7 +282,13 @@ test('cancels on a newer revision or game exit, and refreshes after a stale subm
     headers: { origin: new URL(page.url()).origin }, data: { matchId: room.match!.id },
   });
   expect(exited.status()).toBe(200);
-  await expect(board(page)).toHaveCount(0);
+  const retainedCards = room.match!.view.cardPlay!.hand.length;
+  for (const member of [page, friend]) {
+    await expect(member.getByRole('dialog', { name: '房主已退出，游戏结束' })).toBeVisible();
+    await expect(board(member)).toBeVisible();
+    await expect(board(member).getByRole('button')).toHaveCount(0);
+    await expect(hand(member).locator('.card-face')).toHaveCount(retainedCards);
+  }
   await expect(preview(page)).toHaveCount(0);
   await input.end();
   expect(sent).toHaveLength(1);

@@ -1,27 +1,31 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { resultOutcomes } from '../shared/platform.ts';
-import type { GameNotice, GameOptionValues, JsonValue, MatchView, Result } from '../shared/platform.ts';
+import type { GameNotice, GameOptionValues, GameView, JsonValue, MatchParticipant, MatchView, Result, RoomMember } from '../shared/platform.ts';
 import type { AutomationReason, GameModule, GameOutcome, GameSeat } from './game-module.ts';
 import { HttpError } from './schemas.ts';
 
 export interface MatchState {
   id: string;
   hostId: string;
-  cancelled: boolean;
+  createdAt: string;
+  cancelledAt: string | null;
   state: JsonValue;
   decisionActorId?: string | null;
   decisionOpenedAt?: string | null;
   decisionDeadline?: string | null;
   botExecuteAt?: string | null;
   decisionSampleMs?: number | null;
-  finish: { at: string; gameName: string; seat: SeatResult } | null;
+  finish: { at: string; gameName: string; seats: Record<string, SeatResult>; legacyNames?: Record<string, string> } | null;
 }
+
+type LockedSeat = Pick<RoomMember, 'id' | 'seat' | 'name' | 'isBot'>;
 
 interface SeatResult {
   outcome: Result['outcome'];
   recordLocally: boolean;
   notices?: readonly GameNotice[];
+  participant?: Omit<LockedSeat, 'id'>;
 }
 
 interface CommandKey {
@@ -40,15 +44,20 @@ const sampleDecision = `CASE WHEN m.decision_deadline_at IS NOT NULL THEN
   GREATEST(0, CEIL(EXTRACT(EPOCH FROM (m.decision_deadline_at - clock_timestamp())) * 1000))::integer END`;
 
 export const matchSnapshot = `CASE WHEN m.id IS NOT NULL THEN jsonb_build_object(
-  'id', m.id, 'hostId', m.host_id, 'cancelled', m.cancelled_at IS NOT NULL,
+  'id', m.id, 'hostId', m.host_id, 'createdAt', m.created_at, 'cancelledAt', m.cancelled_at,
   'state', m.state, 'decisionActorId', m.decision_actor_id, 'decisionOpenedAt', m.decision_opened_at,
   'decisionDeadline', m.decision_deadline_at, 'botExecuteAt', m.bot_execute_at,
   'decisionSampleMs', ${sampleDecision},
   'finish', CASE WHEN m.finished_at IS NOT NULL THEN jsonb_build_object(
-    'at', m.finished_at, 'gameName', mr.game_name, 'seat', m.seat_results -> ($2::uuid::text)
+    'at', m.finished_at, 'gameName', mr.game_name, 'seats', m.seat_results,
+    'legacyNames', (
+      SELECT jsonb_object_agg(p.id, p.display_name)
+      FROM jsonb_each(m.seat_results) result JOIN principals p ON p.id = result.key::uuid
+      WHERE NOT (result.value ? 'participant')
+    )
   ) END
 ) END AS match`;
-export const matchForPlayer = `LEFT JOIN matches m ON m.room_id = r.id
+export const matchJoin = `LEFT JOIN matches m ON m.room_id = r.id
   LEFT JOIN match_results mr ON mr.match_id = m.id`;
 
 function gameContext(seats: readonly GameSeat[], automatic?: AutomationReason) {
@@ -77,19 +86,47 @@ export async function setDecision(
   match.decisionSampleMs = times.remaining_ms;
 }
 
-export function matchView(match: MatchState, game: GameModule, actorId: string, seats: readonly GameSeat[]): MatchView {
-  if (match.cancelled) return { id: match.id, status: 'cancelled', view: { summary: '房主已退出，游戏结束。', actions: [] } };
-  if (match.finish) {
-    const { at, gameName, seat } = match.finish;
-    if (!seat || !gameName) throw new Error('Finished match is missing a seat result');
+function readonlyView(game: GameModule, state: JsonValue, actorId: string, participants: readonly LockedSeat[]): GameView {
+  const seats = participants.map(({ id, seat }) => ({ id, seat }));
+  const actor = seats.find(({ id }) => id === actorId);
+  if (!actor) throw new Error('Match viewer has no locked seat');
+  const { summary, details, cardPlay, notices } = game.view(state, actor, seats);
+  return { summary, details, cardPlay: cardPlay && { hand: cardPlay.hand.map(({ id, label }) => ({ id, label })) }, notices, actions: [] };
+}
+
+export function matchView(match: MatchState, game: GameModule, actorId: string, members: readonly RoomMember[], roomStillLocked: boolean): MatchView {
+  if (match.cancelledAt) {
+    const participants = members.map(({ id, seat, name, isBot }) => ({ id, seat, name, isBot }));
     return {
-      id: match.id, status: 'finished', view: { summary: '游戏结束', actions: [], notices: seat.notices }, recordLocally: seat.recordLocally,
+      id: match.id, status: 'cancelled', view: { ...readonlyView(game, match.state, actorId, participants), summary: '房主已退出，游戏结束。' },
+      ending: { startedAt: new Date(match.createdAt).toISOString(), endedAt: new Date(match.cancelledAt).toISOString(), participants },
+    };
+  }
+  if (match.finish) {
+    const { at, gameName, seats: results, legacyNames } = match.finish;
+    const seat = results[actorId];
+    if (!seat || !gameName) throw new Error('Finished match is missing a seat result');
+    const locked = Object.entries(results).flatMap(([id, { participant }]) => participant ? [{ id, ...participant }] : [])
+      .sort((a, b) => a.seat - b.seat);
+    // Old results did not store locked seats. Once the room returns to waiting, its roster can change.
+    const hasOriginalSeats = roomStillLocked && members.length === Object.keys(results).length && members.every(({ id }) => results[id]);
+    const finalSeats = locked.length === Object.keys(results).length ? locked
+      : hasOriginalSeats ? members.map(({ id, seat, name, isBot }) => ({ id, seat, name, isBot })) : undefined;
+    const participants: MatchParticipant[] = finalSeats
+      ? finalSeats.map((participant) => ({ ...participant, outcome: results[participant.id].outcome }))
+      : Object.entries(results).map(([id, { outcome }]) => ({ id, name: legacyNames?.[id], outcome }));
+    const endedAt = new Date(at).toISOString();
+    const view = finalSeats ? readonlyView(game, match.state, actorId, finalSeats) : { summary: '游戏结束', actions: [] };
+    return {
+      id: match.id, status: 'finished', view: { ...view, notices: seat.notices }, recordLocally: seat.recordLocally,
+      ending: { startedAt: new Date(match.createdAt).toISOString(), endedAt, participants },
       result: {
         matchId: match.id, gameId: game.summary.id, gameName,
-        outcome: seat.outcome, finishedAt: new Date(at).toISOString(),
+        outcome: seat.outcome, finishedAt: endedAt,
       },
     };
   }
+  const seats = members.map(({ id, seat }) => ({ id, seat }));
   const actor = seats.find((seat) => seat.id === actorId);
   if (!actor) throw new Error('Match viewer has no locked seat');
   const { summary, actions, details, cardPlay, notices } = game.view(match.state, actor, seats);
@@ -115,30 +152,32 @@ export async function startMatch(
 ): Promise<MatchState> {
   const id = randomUUID();
   const state = game.setup({ ...gameContext(seats), options: Object.freeze(options) });
-  await client.query('INSERT INTO matches (id, room_id, host_id, state) VALUES ($1, $2, $3, $4::jsonb)',
+  const { rows: [created] } = await client.query<{ created_at: Date }>(
+    'INSERT INTO matches (id, room_id, host_id, state) VALUES ($1, $2, $3, $4::jsonb) RETURNING created_at',
     [id, roomId, hostId, JSON.stringify(state)]);
-  const match: MatchState = { id, hostId, cancelled: false, state, finish: null };
+  const match: MatchState = { id, hostId, createdAt: created.created_at.toISOString(), cancelledAt: null, state, finish: null };
   await setDecision(client, match, game, seats);
   return match;
 }
 
 async function settle(
   client: PoolClient, match: MatchState, game: GameModule, outcomes: readonly GameOutcome[],
-  actorId: string, seats: readonly GameSeat[],
+  seats: readonly GameSeat[],
 ) {
   const byPlayer = new Map(outcomes.map(({ playerId, outcome }) => [playerId, outcome]));
   if (outcomes.length !== seats.length || seats.some(({ id }) => !resultOutcomes.some((outcome) => outcome === byPlayer.get(id)))) {
     throw new Error('Game results must include one valid outcome per locked seat');
   }
   // Classify each seat at settlement, even if a guest later upgrades to an account.
-  const { rows: principals } = await client.query<{ id: string; kind: 'guest' | 'account'; bot_room_id: string | null }>(
-    'SELECT id, kind, bot_room_id FROM principals WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [seats.map(({ id }) => id)],
+  const { rows: principals } = await client.query<{ id: string; display_name: string; kind: 'guest' | 'account'; bot_room_id: string | null }>(
+    'SELECT id, display_name, kind, bot_room_id FROM principals WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [seats.map(({ id }) => id)],
   );
   const identities = new Map(principals.map((principal) => [principal.id, principal]));
   const seatResults = Object.fromEntries<SeatResult>(seats.map((seat) => {
-    const { kind, bot_room_id } = identities.get(seat.id)!;
+    const { kind, bot_room_id, display_name } = identities.get(seat.id)!;
     return [seat.id, {
       outcome: byPlayer.get(seat.id)!, recordLocally: kind === 'guest' && !bot_room_id,
+      participant: { name: display_name, seat: seat.seat, isBot: Boolean(bot_room_id) },
       notices: game.view(match.state, seat, seats).notices,
     }];
   }));
@@ -151,7 +190,7 @@ async function settle(
   if (accounts.length) await client.query(`INSERT INTO result_players (match_id, principal_id, outcome)
     SELECT $1, seat.id, seat.outcome FROM unnest($2::uuid[], $3::text[]) AS seat(id, outcome)`,
   [match.id, accounts.map(({ id }) => id), accounts.map(({ id }) => byPlayer.get(id))]);
-  match.finish = { at: finish.finished_at.toISOString(), gameName: game.summary.name, seat: seatResults[actorId] };
+  match.finish = { at: finish.finished_at.toISOString(), gameName: game.summary.name, seats: seatResults };
 }
 
 export async function checkCommand(
@@ -200,7 +239,7 @@ export async function moveMatch(
   match.state = applied.state;
   await client.query('UPDATE matches SET state = $2::jsonb WHERE id = $1', [match.id, JSON.stringify(match.state)]);
   const outcomes = game.result(match.state, seats);
-  if (outcomes) await settle(client, match, game, outcomes, actorId, seats);
+  if (outcomes) await settle(client, match, game, outcomes, seats);
   await setDecision(client, match, game, seats);
   await recordCommand(client, receipt);
   return true;

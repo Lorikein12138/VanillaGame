@@ -29,6 +29,7 @@ export interface GameSetupContext extends GameContext {
 
 export interface GameOutcome {
   playerId: string;
+  /** Visible to the other participants of this match. */
   outcome: Result['outcome'];
 }
 

@@ -1,10 +1,8 @@
 import type { OwnResults, Player, Results } from '../shared/platform.ts';
 import { useQuery } from './api.ts';
 import { Feedback, LoadingIndicator, Page } from './components.tsx';
-import { localResults, mergeResults, outcomeLabels } from './results.ts';
+import { localResults, mergeResults, outcomeLabels, resultDateFormat } from './results.ts';
 import { resultsUrl } from './routes.ts';
-
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 
 function ResultPanel({ data, error, personal }: { data?: Results; error?: string; personal?: boolean }) {
   return <div className={personal ? 'personal-results-list' : 'panel listing'}>
@@ -13,7 +11,7 @@ function ResultPanel({ data, error, personal }: { data?: Results; error?: string
     {data?.results.length === 0 && <p className={personal ? 'list-empty' : undefined}>暂无对局记录。</p>}
     {data && data.results.length > 0 && <ul className="results-list">
       {data.results.map((result) => <li key={result.matchId}>
-        <div><strong>{result.gameName}</strong><time dateTime={result.finishedAt}>{dateFormat.format(new Date(result.finishedAt))}</time></div>
+        <div><strong>{result.gameName}</strong><time dateTime={result.finishedAt}>{resultDateFormat.format(new Date(result.finishedAt))}</time></div>
         <span>{outcomeLabels[result.outcome]}</span>
       </li>)}
     </ul>}

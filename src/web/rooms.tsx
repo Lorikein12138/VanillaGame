@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { GameOptionValues, MatchBinding, Player, RoomView } from '../shared/platform.ts';
+import type { GameOptionValues, MatchBinding, MatchView, Player, RoomView } from '../shared/platform.ts';
 import { ApiError, api, errorText, useTask } from './api.ts';
 import { Feedback, focusSection, LoadingIndicator, Page } from './components.tsx';
 import { GameOptionsEditor, SavedGameOptions } from './game-options.tsx';
 import { RulesDialog } from './game-rules.tsx';
 import { hasGameInformation, MatchPanel } from './matches.tsx';
 import { RoomSettings } from './room-settings.tsx';
-import { outcomeLabels, rememberResult } from './results.ts';
-import { gameCover } from './game-art.ts';
+import { outcomeLabels, rememberResult, resultDateFormat } from './results.ts';
 import { currentPageGuard, navigate, navigationForCurrentPage } from './navigation.ts';
 import { useRiskNotices } from './risk-notices.ts';
 import { gameIdFromPath, gameUrl, matchQuery, pathSegment, privateInviteUrl, roomUrl } from './routes.ts';
@@ -234,7 +233,6 @@ export function RoomPage({ id, player }: { id: string; player: Player }) {
 function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: Player; reopen: (href: string) => void; isCurrent: () => boolean }) {
   const { room, update, returnToRoom, end, reconnecting, error, retry } = useRoom(id, player.id, isCurrent, reopen);
   const motion = useRiskNotices(room);
-  const [roundTarget, setRoundTarget] = useState<HTMLDivElement | null>(null);
   const [scoresTarget, setScoresTarget] = useState<HTMLDivElement | null>(null);
   const task = useTask();
   const optionTask = useTask();
@@ -257,8 +255,10 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
     : room && end?.code !== 'GAME_DISABLED' ? gameUrl(room.game.id) : '/';
   const canonicalRoomPath = room && !end && roomUrl(room.game.id, room.number, room.status === 'started');
   const showGameInformation = !!room && hasGameInformation(room);
+  const match = room?.match;
+  const ended = match && match.status !== 'active' ? match : undefined;
   const roomDetails = useRef<HTMLDivElement>(null);
-  useFocusedGame(room?.match?.status === 'active' && !end);
+  useFocusedGame(!!match && !end);
 
   useEffect(() => { document.title = `${title} · VanillaGame`; }, [title]);
   useEffect(() => {
@@ -337,8 +337,6 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
     </>}
   </Page>;
 
-
-  if (room.match && room.match.status !== 'active') return <MatchEnded room={room} update={returnToRoom} reopen={reopen} isCurrent={isCurrent} />;
 
   if (waiting) return <Page title={title} intro={intro} backHref={backHref} backLabel="大厅"
     titleAction={<button className="soft-button room-leave" type="button" disabled={busy}
@@ -421,21 +419,21 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
   </Page>;
 
   return <div className="room-workspace phase-enter" data-fixed-table={showGameInformation || undefined} data-phase="playing">
-    {room.match && <MatchPanel key={room.match.id} room={room} match={room.match}
-      receivedAt={room.receivedAt} update={update} roundTarget={roundTarget} scoresTarget={scoresTarget} motion={motion} />}
+    {showGameInformation && <div className="risk-felt" aria-hidden="true" />}
+    {match && <MatchPanel key={match.id} room={room} match={match}
+      receivedAt={room.receivedAt} update={update} scoresTarget={scoresTarget} motion={motion} />}
     <aside className="room-drawer" id="room-information" tabIndex={-1} aria-labelledby="room-title">
       <header className="room-drawer-header">
         <h1 id="room-title" title={title}>{title}</h1>
         <div className="room-actions">
-          {showGameInformation
+          {!ended && (showGameInformation
             ? <button className="text-button" type="button" popoverTarget="game-room-details">房间信息</button>
-            : room.match && <button className="text-button match-information-link" type="button" onClick={() => focusSection('game-table')}>返回牌桌</button>}
-          {room.match && <GameExit room={room} update={returnToRoom} isCurrent={isCurrent} />}
+            : match && <button className="text-button match-information-link" type="button" onClick={() => focusSection('game-table')}>返回牌桌</button>)}
+          {match?.status === 'active' && <GameExit room={room} update={returnToRoom} isCurrent={isCurrent} />}
         </div>
       </header>
       <Feedback error={error || task.error} />
       {error && <button className="soft-button room-retry" type="button" onClick={retry}>重新连接</button>}
-      {showGameInformation && <div ref={setRoundTarget} />}
       <section className="panel listing room-roster" aria-labelledby="room-seats">
         <h2 className={showGameInformation ? 'loading-text' : undefined} id="room-seats">座位</h2>
         {reconnecting && <p role="status">连接中断，正在重连…</p>}
@@ -447,7 +445,7 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
           <p className="room-status">座位已锁定，等待房主初始化对局。</p>
           {isHost && <button className="primary" type="button" disabled={task.busy} onClick={() => run('start')}>初始化对局</button>}
         </>}
-        {showGameInformation && <div ref={roomDetails} className="risk-room-details" id="game-room-details" popover="auto" role="dialog" aria-label="房间信息">
+        {showGameInformation && !ended && <div ref={roomDetails} className="risk-room-details" id="game-room-details" popover="auto" role="dialog" aria-label="房间信息">
           <header>
             <h2>房间信息</h2>
             <button className="soft-button" type="button" onClick={() => roomDetails.current?.hidePopover()}>关闭</button>
@@ -460,6 +458,7 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
         </div>}
       </section>
     </aside>
+    {ended && <MatchEnded key={`ending:${ended.id}`} room={room} match={ended} update={returnToRoom} reopen={reopen} isCurrent={isCurrent} />}
   </div>;
 }
 
@@ -492,27 +491,71 @@ function GameExit({ room, update, isCurrent }: { room: RoomView; update(snapshot
   </>;
 }
 
-function MatchEnded({ room, update, reopen, isCurrent }: {
-  room: RoomView; update(snapshot: RoomView): void; reopen(href: string): void; isCurrent(): boolean;
+function durationLabel(start: string, end: string) {
+  const elapsed = Date.parse(end) - Date.parse(start);
+  if (!Number.isFinite(elapsed) || elapsed < 0) return undefined;
+  const seconds = Math.floor(elapsed / 1000);
+  if (!seconds) return '不足 1 秒';
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return `${hours ? `${hours} 小时 ` : ''}${minutes ? `${minutes} 分 ` : ''}${seconds % 60} 秒`;
+}
+
+function MatchEnded({ room, match, update, reopen, isCurrent }: {
+  room: RoomView;
+  match: Exclude<MatchView, { status: 'active' }>;
+  update(snapshot: RoomView): void;
+  reopen(href: string): void;
+  isCurrent(): boolean;
 }) {
   const task = useTask();
-  const match = room.match!;
+  const dialog = useRef<HTMLDialogElement>(null);
   const result = match.status === 'finished' ? match.result : undefined;
   const recordLocally = match.status === 'finished' && match.recordLocally;
   useEffect(() => {
     if (result && recordLocally) rememberResult(room.viewerId, result);
   }, [result, recordLocally, room.viewerId]);
+  useLayoutEffect(() => {
+    const panel = dialog.current;
+    if (!panel) return;
+    const workspace = panel.closest('.room-workspace');
+    workspace?.querySelectorAll<HTMLElement>(':popover-open').forEach((popover) => popover.hidePopover());
+    workspace?.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach((open) => open.close());
+    panel.showModal();
+    return () => panel.close();
+  }, []);
+
   const lobby = gameUrl(room.game.id);
-  const cover = gameCover(room.game);
-  return <div className="page match-ended-page phase-enter">
-    <section className="panel match-ended-panel" aria-labelledby="match-ended-heading">
-      {cover && <img className="lobby-cover" src={cover} alt="" />}
-      <div>
-        <h1 id="match-ended-heading">{match.status === 'cancelled' ? '房主已退出，游戏结束' : '游戏结束'}</h1>
-        {result && <p role="status">本局{outcomeLabels[result.outcome]}</p>}
+  const participants = match.ending?.participants ?? [];
+  const winners = participants.filter(({ outcome }) => outcome === 'win').map(({ name }) => name ?? '未知玩家');
+  const conclusion = winners.length ? winners.join('、') : result?.outcome === 'draw' || participants.some(({ outcome }) => outcome === 'draw')
+    ? '平局' : '本局已完成';
+  const endedAt = match.ending?.endedAt ?? result?.finishedAt;
+  const elapsed = match.ending && durationLabel(match.ending.startedAt, match.ending.endedAt);
+  return <dialog className="match-ended-panel" ref={dialog} aria-labelledby="match-ended-heading" onCancel={(event) => event.preventDefault()}>
+    <header><h2 id="match-ended-heading">{match.status === 'cancelled' ? '房主已退出，游戏结束' : '游戏结束'}</h2></header>
+    <div className="match-ended-details">
+      {match.status === 'cancelled' && <p>本局不计入战绩。</p>}
+      <dl className="match-ended-summary">
+        {result && <>
+          <dt>{winners.length ? '获胜者' : '对局结果'}</dt><dd>{conclusion}</dd>
+          <dt>你的结果</dt><dd>{outcomeLabels[result.outcome]}</dd>
+        </>}
+        {endedAt && <><dt>结束时间</dt><dd><time dateTime={endedAt}>{resultDateFormat.format(new Date(endedAt))}</time></dd></>}
+        {elapsed && <><dt>对局用时</dt><dd>{elapsed}</dd></>}
+      </dl>
+      {participants.length > 0 && <section className="match-ended-participants" aria-labelledby="match-ended-players">
+        <h3 id="match-ended-players">参与者</h3>
+        <ul>{participants.map(({ id, seat, name, isBot, outcome }) => <li key={id}>
+          <span>{seat && <small>{seat} 号座</small>}{name ?? '未知玩家'}{isBot && !/^AI(?:\s|$)/.test(name ?? '') && <small>AI</small>}{id === room.viewerId && <small>你</small>}</span>
+          {outcome && <strong>{outcomeLabels[outcome]}</strong>}
+        </li>)}</ul>
+      </section>}
+    </div>
+    <footer>
         <Feedback error={task.error} />
-        {match.status === 'cancelled' ? <a className="primary" href={lobby}>退出游戏</a>
-          : <button className="primary" type="button" disabled={task.busy} onClick={() => void task.run(async () => {
+        {match.status === 'cancelled' ? <a className="primary" href={lobby} autoFocus>退出游戏</a>
+          : <button className="primary" type="button" autoFocus disabled={task.busy} onClick={() => void task.run(async () => {
             const continueHere = navigationForCurrentPage();
             const isSamePage = currentPageGuard();
             const priorPath = location.pathname;
@@ -528,7 +571,6 @@ function MatchEnded({ room, update, reopen, isCurrent }: {
               } else throw error;
             }
           })}>退出游戏</button>}
-      </div>
-    </section>
-  </div>;
+    </footer>
+  </dialog>;
 }

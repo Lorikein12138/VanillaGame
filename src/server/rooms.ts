@@ -6,7 +6,7 @@ import type { GameModule } from './game-module.ts';
 import { parseGameOptions } from './game-options.ts';
 import { gameDisabled, gameSummary } from './games.ts';
 import type { GameCatalog } from './games.ts';
-import { automatedMove, matchForPlayer, matchSnapshot, matchView, moveMatch, requireMatch, startMatch } from './matches.ts';
+import { automatedMove, matchJoin, matchSnapshot, matchView, moveMatch, requireMatch, startMatch } from './matches.ts';
 import type { MatchState, MoveCommand } from './matches.ts';
 import { HttpError } from './schemas.ts';
 import { digestToken } from './security.ts';
@@ -78,11 +78,11 @@ const memberList = `COALESCE((
 function roomView(room: RoomState, game: GameModule, generation: number, actorId: string, catalog: GameCatalog, binding?: MatchBinding): RoomView {
   const match = room.match;
   const viewer = room.members.find(({ id }) => id === actorId);
-  const hostId = room.host_id ?? (match?.cancelled ? match.hostId : null);
+  const hostId = room.host_id ?? (match?.cancelledAt ? match.hostId : null);
   if (!hostId || !viewer) throw noRoom();
   if (binding) {
-    if (!match || match.id !== binding.matchId || (match.finish && !match.finish.seat)) throw matchChanged();
-    if (!match.finish && !match.cancelled && binding.presenceGeneration !== viewer.presenceGeneration) throw seatExited();
+    if (!match || match.id !== binding.matchId || (match.finish && !match.finish.seats[actorId])) throw matchChanged();
+    if (!match.finish && !match.cancelledAt && binding.presenceGeneration !== viewer.presenceGeneration) throw seatExited();
   }
   const status = room.status === 'waiting' && !viewer.pendingReturn && !binding ? 'waiting' : 'started';
   const { definitions, values } = catalog.optionsFor(game);
@@ -98,7 +98,7 @@ function roomView(room: RoomState, game: GameModule, generation: number, actorId
       online: game.automation && !isBot ? Boolean(online) : undefined,
       pendingReturn: pendingReturn || undefined,
     })),
-    match: match && status === 'started' ? matchView(match, game, actorId, lockedSeats(room)) : undefined,
+    match: match && status === 'started' ? matchView(match, game, actorId, room.members, room.status === 'started') : undefined,
   };
 }
 
@@ -166,7 +166,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
     const { rows: [room] } = await pool.query<RoomState & { enabled: boolean; disabled_generation: number }>(
       `SELECT r.*, g.enabled, g.disabled_generation, ${memberList}, ${matchSnapshot} FROM rooms r
         JOIN game_settings g ON g.game_id = r.game_id
-        ${matchForPlayer}
+        ${matchJoin}
         WHERE r.id = $1 AND ${roomNotExpired} AND (r.status <> 'closed' OR m.cancelled_at IS NOT NULL) AND EXISTS (
           SELECT 1 FROM room_members WHERE room_id = r.id AND principal_id = $2
         )`, [id, principalId],
@@ -204,14 +204,14 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
     });
   }
 
-  async function lockRoom(client: PoolClient, id: string, actorId: string) {
+  async function lockRoom(client: PoolClient, id: string) {
     const { rows: [room] } = await client.query<RoomRow>('SELECT * FROM rooms WHERE id = $1 FOR UPDATE', [id]);
     if (!room) return null;
     // Read seats and check the deadline after the row lock.
     const { rows: [snapshot] } = await client.query<Pick<LockedRoom, 'members' | 'match' | 'waitingExpired'>>(
       `SELECT ${memberList}, ${matchSnapshot},
         (r.status = 'waiting' AND r.waiting_idle_deadline_at <= clock_timestamp()) AS "waitingExpired"
-      FROM rooms r ${matchForPlayer} WHERE r.id = $1`, [id, actorId],
+      FROM rooms r ${matchJoin} WHERE r.id = $1`, [id],
     );
     return { ...room, ...snapshot };
   }
@@ -243,7 +243,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
         if (error instanceof HttpError && error.code === 'GAME_DISABLED') return null;
         throw error;
       });
-      const room = await lockRoom(client, id, actor.id);
+      const room = await lockRoom(client, id);
       verifyAccess(room, actor, access);
       if (generation === null) throw gameDisabled();
       const game = catalog.get(room.game_id, room.game_version);
@@ -327,7 +327,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
       for (const candidate of rows) {
         const game = catalog.get(gameId, candidate.game_version);
         if (!game) continue;
-        const room = await lockRoom(client, candidate.id, actor.id);
+        const room = await lockRoom(client, candidate.id);
         if (!room || room.status !== 'waiting' || room.waitingExpired || room.visibility !== 'public'
           || room.members.length >= room.capacity || room.members.some((member) => member.id === actor.id)) continue;
         await takeSeat(client, room, actor);
@@ -352,10 +352,10 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
         throw error;
       });
       if (generation === null) return false;
-      const room = await lockRoom(client, candidate.room_id, candidate.actor_id);
+      const room = await lockRoom(client, candidate.room_id);
       const match = room?.match;
       if (!room || room.status !== 'started' || room.revision !== candidate.revision || !match
-        || match.id !== candidate.match_id || match.cancelled || match.finish || match.decisionActorId !== candidate.actor_id
+        || match.id !== candidate.match_id || match.cancelledAt || match.finish || match.decisionActorId !== candidate.actor_id
         || !match.decisionOpenedAt || !match.decisionDeadline) return false;
       const game = catalog.get(room.game_id, room.game_version);
       const actor = room.members.find(({ id }) => id === candidate.actor_id);
@@ -539,7 +539,7 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
       const match = room.match;
       if (!match || match.id !== matchId) throw matchChanged();
       if (match.finish) {
-        if (!match.finish.seat) throw matchChanged();
+        if (!match.finish.seats[actor.id]) throw matchChanged();
         const viewer = room.members.find(({ id }) => id === actor.id)!;
         if (viewer.pendingReturn) {
           await client.query('UPDATE room_members SET pending_return = false WHERE room_id = $1 AND principal_id = $2', [id, actor.id]);

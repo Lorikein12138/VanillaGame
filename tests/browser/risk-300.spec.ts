@@ -3,6 +3,87 @@ import type { RoomView } from '../../src/shared/platform.ts';
 import { riskGame } from '../../src/shared/risk-300.ts';
 import { startRoomFixture } from '../fixtures/rooms.ts';
 
+test('uses a server clock sample despite device skew, and gives special targets a new timer', async ({ page }) => {
+  const fixture = await startRoomFixture(true, 'registered');
+  const origin = fixture.origin;
+  try {
+    await page.addInitScript(() => {
+      const originalNow = Date.now;
+      Date.now = () => originalNow() + Number(sessionStorage.getItem('test-clock-skew') ?? -45_000);
+      const OriginalSource = window.EventSource;
+      window.EventSource = class extends OriginalSource {
+        constructor(url: string | URL, options?: EventSourceInit) {
+          super(url, options);
+          window.addEventListener('test-clock-snapshot', (event) => {
+            if (this.readyState === EventSource.OPEN) this.dispatchEvent(new MessageEvent('room', {
+              data: (event as CustomEvent<string>).detail,
+            }));
+          });
+        }
+      };
+    });
+    await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [riskGame.id]);
+    await page.goto(`${origin}/${riskGame.id}/lobby`);
+    await expect(page.getByRole('link', { name: '创建房间' })).toBeVisible();
+    async function post(path: string, data: object) {
+      const response = await page.request.post(origin + path, { headers: { origin }, data });
+      expect(response.ok()).toBe(true);
+      return await response.json() as RoomView;
+    }
+    const room = await post('/api/rooms', { gameId: riskGame.id, name: '时钟测试', capacity: 2, visibility: 'public' });
+    const roomApi = `/api/rooms/${room.id}`;
+    await post(roomApi + '/actions', { action: 'add-bot' });
+    await post(roomApi + '/actions', { action: 'start', expectedRulesRevision: room.rulesRevision });
+    const { rows: [initial] } = await fixture.pool.query('SELECT state FROM matches WHERE room_id = $1', [room.id]);
+    initial.state.current = 0;
+    initial.state.deck = [7, 5, 'bomb'];
+    initial.state.players[1].numbers = [10];
+    await fixture.pool.query(`UPDATE matches SET state = $2, decision_actor_id = $3, decision_opened_at = clock_timestamp(),
+      decision_deadline_at = clock_timestamp() + interval '30 seconds' WHERE room_id = $1`,
+    [room.id, JSON.stringify(initial.state), room.viewerId]);
+    await page.goto(`${origin}/${riskGame.id}/game/${room.number}`);
+    const progress = page.getByRole('progressbar', { name: '行动剩余秒数' });
+    const seconds = async () => Number(await progress.getAttribute('value'));
+    await expect(progress).toHaveAttribute('max', '30');
+    expect(await seconds()).toBeGreaterThanOrEqual(29);
+    expect(await seconds()).toBeLessThanOrEqual(30);
+    await expect.poll(seconds).toBeLessThanOrEqual(28);
+
+    await page.evaluate(() => sessionStorage.setItem('test-clock-skew', '45000'));
+    const snapshot = await (await page.request.get(origin + roomApi)).json() as RoomView;
+    if (snapshot.match?.status !== 'active' || !snapshot.match.decision) throw new Error('Expected an active clock decision');
+    const decision = snapshot.match.decision;
+    const sendSample = async (name: string, remainingMs: number) => {
+      decision.remainingMs = remainingMs;
+      snapshot.name = name;
+      await page.evaluate((detail) => window.dispatchEvent(new CustomEvent('test-clock-snapshot', { detail })), JSON.stringify(snapshot));
+      await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+    };
+    await sendSample('收到晚到的同轮快照', 30_000);
+    expect(await seconds()).toBeLessThanOrEqual(28);
+    expect(await seconds()).toBeGreaterThan(20);
+    await sendSample('收到较短的同轮快照', 4_800);
+    await expect.poll(seconds).toBeLessThanOrEqual(5);
+    await expect(page.locator('.risk-clock')).toHaveAttribute('data-urgent', 'true');
+
+    const moved = page.waitForResponse((response) => response.url().endsWith(roomApi + '/actions') && response.request().method() === 'POST');
+    await page.getByRole('button', { name: '抽一张' }).click();
+    const target = await moved;
+    expect(target.ok()).toBe(true);
+    const pending = await target.json() as RoomView;
+    if (pending.match?.status !== 'active') throw new Error('Expected a special-card target decision');
+    expect(pending.match.decision?.remainingMs).toBeGreaterThanOrEqual(29_000);
+    await expect(page.getByRole('button', { name: '选择 AI 1' })).toBeVisible();
+    expect(await seconds()).toBeGreaterThanOrEqual(29);
+    expect(await seconds()).toBeLessThanOrEqual(30);
+    await expect(page.locator('.risk-clock')).toHaveAttribute('data-urgent', 'false');
+  } finally {
+    await page.context().close();
+    fixture.app.server.closeAllConnections();
+    await fixture.close();
+  }
+});
+
 test('a single visitor opens Risk 300, adds AI and draws an illustrated card', async ({ page }) => {
   const fixture = await startRoomFixture(true, 'registered');
   try {

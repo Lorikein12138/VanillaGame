@@ -17,6 +17,7 @@ export interface MatchState {
   decisionActorId?: string | null;
   decisionOpenedAt?: string | null;
   decisionDeadline?: string | null;
+  decisionSampleMs?: number | null;
   decisionRemaining?: number | null;
   finish: { at: string; gameName: string; seat: SeatResult } | null;
 }
@@ -38,12 +39,16 @@ export interface MoveCommand extends CommandKey {
 
 export type ResumeCommand = CommandKey & { action: ResumeAction };
 
+const sampleDecision = `CASE WHEN m.decision_deadline_at IS NOT NULL THEN
+  GREATEST(0, CEIL(EXTRACT(EPOCH FROM (m.decision_deadline_at - clock_timestamp())) * 1000))::integer END`;
+
 export const matchSnapshot = `CASE WHEN m.id IS NOT NULL THEN jsonb_build_object(
   'id', m.id, 'hostId', m.host_id, 'phase', m.phase, 'pauseEpoch', m.pause_epoch,
   'inviteRevision', m.resume_invite_revision,
   'deadline', m.pause_expires_at, 'expired', COALESCE(m.pause_expires_at <= clock_timestamp(), false),
   'state', m.state, 'decisionActorId', m.decision_actor_id, 'decisionOpenedAt', m.decision_opened_at,
   'decisionDeadline', m.decision_deadline_at, 'decisionRemaining', m.decision_remaining_ms,
+  'decisionSampleMs', ${sampleDecision},
   'finish', CASE WHEN m.finished_at IS NOT NULL THEN jsonb_build_object(
     'at', m.finished_at, 'gameName', mr.game_name, 'seat', m.seat_results -> ($2::uuid::text)
   ) END
@@ -61,16 +66,18 @@ export async function setDecision(
   if (!game.automation) return;
   const decision = !match.finish && game.automation.decision(match.state, seats);
   const duration = decision ? remaining ?? decision.seconds * 1000 : null;
-  const { rows: [times] } = await client.query<{ opened: Date | null; deadline: Date | null }>(`
+  const { rows: [times] } = await client.query<{ opened: Date | null; deadline: Date | null; remaining_ms: number | null }>(`
     WITH tick AS (SELECT clock_timestamp() AS now)
-    UPDATE matches SET decision_actor_id = $2, decision_remaining_ms = NULL,
+    UPDATE matches m SET decision_actor_id = $2, decision_remaining_ms = NULL,
       decision_opened_at = CASE WHEN $2::uuid IS NOT NULL THEN tick.now END,
       decision_deadline_at = CASE WHEN $2::uuid IS NOT NULL THEN tick.now + $3::integer * interval '1 millisecond' END
-    FROM tick WHERE id = $1 RETURNING decision_opened_at AS opened, decision_deadline_at AS deadline`,
+    FROM tick WHERE m.id = $1 RETURNING decision_opened_at AS opened, decision_deadline_at AS deadline,
+      ${sampleDecision} AS remaining_ms`,
   [match.id, decision ? decision.actorId : null, duration]);
   match.decisionActorId = decision ? decision.actorId : null;
   match.decisionOpenedAt = times.opened?.toISOString() ?? null;
   match.decisionDeadline = times.deadline?.toISOString() ?? null;
+  match.decisionSampleMs = times.remaining_ms;
   match.decisionRemaining = null;
 }
 
@@ -90,6 +97,7 @@ export function matchView(match: MatchState, game: GameModule, actorId: string, 
   if (!match.finish) return { id: match.id, status: 'active', view,
     decision: match.decisionActorId && match.decisionDeadline ? {
       actorId: match.decisionActorId, deadline: new Date(match.decisionDeadline).toISOString(),
+      remainingMs: match.decisionSampleMs ?? undefined,
     } : undefined };
   const { at, gameName, seat } = match.finish;
   if (!seat || !gameName) throw new Error('Finished match is missing a seat result');

@@ -77,13 +77,26 @@ test('one human can play with an AI seat and target selection gets its own autho
   streams.push(beforeStart);
   await beforeStart.open();
   const started = await snapshot(owner.action(added, { action: 'start' }));
-  assert.ok(clock(started));
+  assert.ok(clock(started)!.remainingMs! >= 29_000 && clock(started)!.remainingMs! <= 30_000);
   await until(() => snapshot(owner.room(room)), (state) => clock(state)?.actorId === room.viewerId);
   const { rows: [initial] } = await fixture.pool.query('SELECT state FROM matches WHERE room_id = $1', [room.id]);
   initial.state.deck = [7, 5, 'bomb'];
   initial.state.players[1].numbers = [10];
   await fixture.pool.query('UPDATE matches SET state = $2 WHERE room_id = $1', [room.id, JSON.stringify(initial.state)]);
+  const readStarted = performance.now();
   const playable = await snapshot(owner.room(room));
+  const { rows: [database] } = await fixture.pool.query<{ remaining: number }>(`SELECT
+    GREATEST(0, CEIL(EXTRACT(EPOCH FROM (decision_deadline_at - clock_timestamp())) * 1000))::integer AS remaining
+    FROM matches WHERE room_id = $1`, [room.id]);
+  assert.ok(clock(playable)!.remainingMs! >= database.remaining);
+  assert.ok(clock(playable)!.remainingMs! - database.remaining <= performance.now() - readStarted + 20);
+  const steady = openEvents(owner, playable);
+  streams.push(steady);
+  const firstFrame = await steady.open();
+  assert.ok(clock(firstFrame.value!.data as RoomView)!.remainingMs! > 0);
+  const unsolicitedFrame = steady.open().then((next) => !next.done, () => false);
+  assert.equal(await Promise.race([unsolicitedFrame, setTimeout(1250, false)]), false);
+  await steady.close();
   const firstDeadline = Date.parse(clock(playable)!.deadline);
   const responses = await Promise.all([
     owner.action(playable, move(playable, { type: 'draw' })),
@@ -95,6 +108,7 @@ test('one human can play with an AI seat and target selection gets its own autho
   assert.equal(table(pending).pending, 'bomb');
   assert.equal(clock(pending)?.actorId, room.viewerId);
   assert.ok(Date.parse(clock(pending)!.deadline) > firstDeadline);
+  assert.ok(clock(pending)!.remainingMs! >= 29_000 && clock(pending)!.remainingMs! <= 30_000);
   assert.deepEqual(pending.match!.view.actions.map(({ id }) => id), [`target:${bot.id}`]);
 
   const paused = await snapshot(owner.action(pending, resumeAction(pending, 'pause')));
@@ -113,6 +127,7 @@ test('one human can play with an AI seat and target selection gets its own autho
   assert.equal(table(resumed).pending, 'bomb');
   const resumedTime = Date.parse(clock(resumed)!.deadline) - Date.now();
   assert.ok(resumedTime > 0 && resumedTime <= pausedClock.rows[0].decision_remaining_ms + 50);
+  assert.ok(clock(resumed)!.remainingMs! > 0 && clock(resumed)!.remainingMs! <= pausedClock.rows[0].decision_remaining_ms);
 
   await fixture.pool.query("UPDATE matches SET decision_deadline_at = clock_timestamp() - interval '1 second' WHERE room_id = $1", [room.id]);
   const timedOut = await until(() => snapshot(owner.room(room)), (state) => state.revision > resumed.revision);

@@ -19,12 +19,41 @@
 .risk-round strong { font-size: .9rem; }
 .risk-round p { color: var(--secondary); font-size: .8rem; }
 .risk-round p:empty { display: none; }
-.risk-clock { display: grid; flex: 0 0 auto; gap: 2px; color: var(--secondary); text-align: end; font-size: .83rem; font-variant-numeric: tabular-nums; }
-.risk-clock progress { appearance: none; inline-size: 64px; block-size: 5px; background: var(--tint); border: 0; border-radius: 6px; }
-.risk-clock progress::-webkit-progress-bar { background: var(--tint); border-radius: 6px; }
-.risk-clock progress::-webkit-progress-value { background: var(--action); border-radius: 6px; }
-.risk-clock progress::-moz-progress-bar { background: var(--action); border-radius: 6px; }
-.risk-clock[data-urgent='true'] { color: var(--error); }
+.risk-clock {
+  --clock-track: #eee2cb;
+  --clock-edge: #d3c2a1;
+  --clock-fill: linear-gradient(90deg, #91502e, #b57145);
+  display: grid;
+  justify-items: end;
+  flex: 0 0 auto;
+  gap: 2px;
+  color: var(--secondary);
+  white-space: nowrap;
+  font-size: .78rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.28;
+}
+.risk-clock b { color: var(--ink); font-size: .86rem; }
+.risk-clock progress {
+  display: block;
+  appearance: none;
+  inline-size: 84px;
+  block-size: 7px;
+  background: var(--clock-track);
+  border: 1px solid var(--clock-edge);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.risk-clock progress::-webkit-progress-bar { background: transparent; }
+.risk-clock progress::-webkit-progress-value { background: var(--clock-fill); border-radius: 999px; }
+.risk-clock progress::-moz-progress-bar { background: var(--clock-fill); border-radius: 999px; }
+.risk-clock[data-urgent='true'] {
+  --clock-track: #f4e1d9;
+  --clock-edge: #dab7aa;
+  --clock-fill: #a64b37;
+  color: var(--error);
+}
+.risk-clock[data-urgent='true'] b { color: inherit; }
 
 .risk-board {
   display: grid;
@@ -331,6 +360,7 @@ button.risk-deck:not(:disabled):hover { filter: brightness(1.18); }
   .risk-round-heading { display: contents; }
   .risk-round-heading h2 { grid-area: round; font-size: .85rem; }
   .risk-round .risk-clock { grid-area: clock; }
+  .risk-clock progress { inline-size: 76px; }
   .risk-round strong { grid-area: instruction; font-size: .8rem; }
   .risk-round p { grid-area: event; font-size: .73rem; }
   .risk-round :is(strong, p) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

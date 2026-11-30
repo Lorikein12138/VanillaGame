@@ -164,6 +164,7 @@ export interface GameView {
 export interface MatchDecision {
   actorId: string;
   deadline: string;
+  remainingMs?: number;
 }
 
 export type MatchView = { id: string; status: 'active'; view: GameView; decision?: MatchDecision } | {

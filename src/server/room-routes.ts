@@ -233,9 +233,14 @@ export function roomRoutes(app: FastifyInstance, pool: Pool, auth: Auth, catalog
             await acquirePresence(pool, id, actor.id, connectionId, room.pauseEpoch);
             room = await rooms.read(id, actor.id, observedGeneration, observedEpoch);
           }
-          const snapshot = JSON.stringify(room);
-          yield snapshot === last ? ': keepalive\n\n' : `event: room\ndata: ${snapshot}\n\n`;
-          last = snapshot;
+          const match = room.match;
+          const decision = match?.status === 'active' ? match.decision : undefined;
+          // A changing clock sample is useful in new snapshots, but does not change the room state.
+          const comparable = JSON.stringify(decision ? {
+            ...room, match: { ...match, decision: { ...decision, remainingMs: undefined } },
+          } : room);
+          yield comparable === last ? ': keepalive\n\n' : `event: room\ndata: ${JSON.stringify(room)}\n\n`;
+          last = comparable;
           const signal = AbortSignal.any([stream.signal, changed.signal]);
           await setTimeout(1000, undefined, { signal }).catch((error: unknown) => {
             if (!signal.aborted) throw error;

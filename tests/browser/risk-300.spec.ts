@@ -43,11 +43,14 @@ test('a single visitor opens Risk 300, adds AI and draws an illustrated card', a
   }
 });
 
-test('fits eight seats and long public hands without cropping the board or losing the seat on exit', async ({ page, isMobile }) => {
+test('keeps the full board, eight players and every hand card in view while offering public hand previews', async ({ page, isMobile }) => {
   const fixture = await startRoomFixture(true, 'registered');
   const origin = fixture.origin;
   const lobby = `${origin}/${riskGame.id}/lobby`;
   try {
+    const viewport = page.viewportSize()!;
+    if (!isMobile) await page.setViewportSize({ width: viewport.width, height: 640 });
+    if (viewport.width === 320) await page.setViewportSize({ width: 320, height: 568 });
     await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [riskGame.id]);
     await page.goto(lobby);
     await expect(page.getByRole('link', { name: '创建房间' })).toBeVisible();
@@ -77,43 +80,92 @@ test('fits eight seats and long public hands without cropping the board or losin
         shield: index <= 1,
       })),
     };
-    await fixture.pool.query(`UPDATE matches SET state = $2, decision_actor_id = $3, decision_opened_at = now(),
-      decision_deadline_at = now() + interval '30 seconds' WHERE room_id = $1`,
-    [room.id, JSON.stringify(lateRound), room.viewerId]);
-    const address = page.url();
-    await page.reload();
-    const info = page.locator('#room-information');
-    const table = page.getByRole('region', { name: '对局', exact: true });
-    const image = table.locator('.risk-felt');
-    await expect(page.getByRole('navigation', { name: '主要导航' })).toHaveCount(0);
-    await expect(info.getByRole('list', { name: '座位与累计分' }).getByRole('listitem')).toHaveCount(8);
-    await expect(table.getByRole('button', { name: '选择 AI 7' })).toBeVisible();
-    const geometry = await image.evaluate((img: HTMLImageElement) => {
-      const { width, height } = img.getBoundingClientRect();
-      return { ratio: width / height, sourceRatio: img.naturalWidth / img.naturalHeight, fit: getComputedStyle(img).objectFit };
-    });
-    expect(geometry.ratio).toBeCloseTo(16 / 9, 2);
-    expect(geometry.sourceRatio).toBeCloseTo(16 / 9, 2);
-    expect(geometry.fit).toBe('contain');
-    const hand = table.getByRole('region', { name: '我的牌', exact: true });
-    await expect(hand.getByRole('img')).toHaveCount(13);
-    const scrollingHand = isMobile ? hand : table.getByRole('region', { name: 'AI 1的手牌', exact: true });
-    await scrollingHand.focus();
-    await expect(scrollingHand).toBeFocused();
-    expect(await scrollingHand.evaluate((row) => {
-      if (row.scrollWidth <= row.clientWidth) return false;
-      row.scrollLeft = row.scrollWidth;
-      return row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
-    })).toBe(true);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()?.width);
-    if (isMobile) {
-      await table.getByRole('button', { name: '房间信息' }).click();
-      await expect(info).toBeFocused();
-      await info.getByRole('button', { name: '返回牌桌' }).click();
-      await expect(table).toBeFocused();
-      await expect(page).toHaveURL(address);
+    async function seedRound(state: object) {
+      await fixture.pool.query(`UPDATE matches SET state = $2, decision_actor_id = $3, decision_opened_at = now(),
+        decision_deadline_at = now() + interval '30 seconds' WHERE room_id = $1`,
+      [room.id, JSON.stringify(state), room.viewerId]);
+      await page.reload();
     }
-    await table.getByRole('button', { name: '选择 AI 7' }).click();
+    await seedRound({ ...lateRound, pending: null, lastCard: 12, event: '1 号位抽到 12 点。' });
+    const table = page.getByRole('region', { name: '对局', exact: true });
+    const pile = table.getByRole('button', { name: '抽一张' });
+    const settle = table.getByRole('button', { name: '结算' });
+    await expect(pile).toBeInViewport({ ratio: 1 });
+    await expect(settle).toBeInViewport({ ratio: 1 });
+    if (viewport.width === 320) {
+      expect((await table.getByRole('region', { name: '行动区' }).boundingBox())?.width).toBeGreaterThanOrEqual(160);
+      expect(await pile.locator('strong').evaluate((text) => {
+        const pile = text.parentElement!;
+        return text.scrollWidth <= text.clientWidth &&
+          text.getBoundingClientRect().bottom <= pile.getBoundingClientRect().bottom;
+      })).toBe(true);
+      await expect(settle).toHaveCSS('white-space', 'nowrap');
+    }
+    await seedRound(lateRound);
+    const info = page.locator('#room-information');
+    const canvas = table.locator('.risk-table');
+    const felt = canvas.locator('.risk-felt');
+    await expect(page.getByRole('navigation', { name: '主要导航' })).toHaveCount(0);
+    const players = info.getByRole('list', { name: '座位与累计分' }).getByRole('listitem');
+    await expect(players).toHaveCount(8);
+    for (const player of await players.all()) await expect(player).toBeInViewport({ ratio: 1 });
+    await expect(info.getByRole('button', { name: '选择 AI 7' })).toBeInViewport({ ratio: 1 });
+    await expect(canvas).toBeInViewport({ ratio: 1 });
+    await expect(felt).toHaveCSS('border-image-source', /table-.*\.webp/);
+    const canvasBounds = (await canvas.boundingBox())!;
+    const workspaceBounds = (await table.boundingBox())!;
+    expect(canvasBounds.width).toBeCloseTo(workspaceBounds.width, 0);
+    expect(canvasBounds.height).toBeCloseTo(workspaceBounds.height, 0);
+    expect((await felt.boundingBox())?.height).toBeCloseTo(canvasBounds.height, 0);
+    const hand = canvas.getByRole('region', { name: '我的牌', exact: true });
+    const cards = hand.getByRole('img');
+    await expect(cards).toHaveCount(13);
+    for (const card of await cards.all()) {
+      await expect(card).toBeInViewport({ ratio: 1 });
+      const bounds = (await card.boundingBox())!;
+      expect(bounds.y).toBeGreaterThan(canvasBounds.y);
+      expect(bounds.y + bounds.height).toBeLessThan(canvasBounds.y + canvasBounds.height);
+      expect(bounds.width / bounds.height).toBeCloseTo(2 / 3, 1);
+    }
+    expect(await hand.evaluate((row) => [row.scrollWidth - row.clientWidth, row.scrollHeight - row.clientHeight])).toEqual([0, 0]);
+    expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])).toEqual([
+      page.viewportSize()!.width, page.viewportSize()!.height,
+    ]);
+    await expect(info.getByRole('progressbar', { name: '行动剩余秒数' })).toBeInViewport({ ratio: 1 });
+    await expect(players.first().getByText('当前行动', { exact: true })).toBeVisible();
+
+    const previewButton = info.getByRole('button', { name: '查看AI 1的手牌（8 张）' });
+    const preview = page.getByRole('region', { name: 'AI 1的公开手牌' });
+    if (isMobile) {
+      await previewButton.tap();
+      await expect(preview.getByRole('img')).toHaveCount(8);
+      await info.getByRole('button', { name: '查看AI 2的手牌（7 张）' }).tap();
+      const second = page.getByRole('region', { name: 'AI 2的公开手牌' });
+      await expect(second.getByRole('img')).toHaveCount(7);
+      await second.getByRole('button', { name: '关闭手牌预览' }).tap();
+      await expect(second).toBeHidden();
+    } else {
+      await previewButton.hover();
+      await expect(preview.getByRole('img')).toHaveCount(8);
+      await preview.hover();
+      await expect(preview).toBeVisible();
+      await page.mouse.move(1, 1);
+      await expect(preview).toBeHidden();
+      await previewButton.focus();
+      await expect(preview).toBeVisible();
+      await previewButton.press('Enter');
+      await expect(preview.getByRole('button', { name: '关闭手牌预览' })).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(preview).toBeHidden();
+      await expect(previewButton).toBeFocused();
+    }
+    await info.getByRole('button', { name: '房间信息' }).click();
+    const details = page.getByRole('dialog', { name: '房间信息' });
+    await expect(details).toContainText(room.number);
+    await details.getByText('游戏规则', { exact: true }).click();
+    await expect(details.getByText('先累计到 300 分者获胜。', { exact: false })).toBeVisible();
+    await details.getByRole('button', { name: '关闭', exact: true }).click();
+    await info.getByRole('button', { name: '选择 AI 7' }).click();
     await expect(info).toContainText('对8 号位使用冰冻卡');
 
     await info.getByRole('link', { name: '退出房间' }).click();

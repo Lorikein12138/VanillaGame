@@ -451,6 +451,8 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
   const title = room?.name ?? '房间';
   const backHref = room && end?.code !== 'GAME_DISABLED' ? gameUrl(room.game.id) : '/';
   const canonicalRoomPath = room && roomUrl(room.game.id, room.number, room.status === 'started');
+  const showGameInformation = !!room && hasGameInformation(room);
+  const roomDetails = useRef<HTMLDivElement>(null);
   useFocusedGame(room?.status === 'started' && !end);
 
   useEffect(() => { document.title = `${title} · VanillaGame`; }, [title]);
@@ -530,36 +532,39 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
     </>}
   </Page>;
 
-  const showGameInformation = hasGameInformation(room);
-  return <div className="room-workspace" data-phase={waiting ? 'waiting' : room.match ? 'playing' : 'suspended'}>
+  return <div className="room-workspace" data-fixed-table={showGameInformation || undefined}
+    data-phase={waiting ? 'waiting' : room.match ? 'playing' : 'suspended'}>
     {waiting && <div className="room-background" inert>{renderLobby(room.game)}</div>}
     {room.match && <MatchPanel key={`${room.match.id}:${room.viewerId}:${room.pauseEpoch}`} room={room} match={room.match}
       update={update} roundTarget={roundTarget} scoresTarget={scoresTarget} />}
     <aside className="room-drawer" id="room-information" tabIndex={-1} aria-labelledby="room-title">
       <header className="room-drawer-header">
-        <h2>{waiting ? '等候房间' : '房间信息'}</h2>
+        {showGameInformation ? <h1 id="room-title" title={title}>{title}</h1> : <h2>{waiting ? '等候房间' : '房间信息'}</h2>}
         {waiting ? <a className="drawer-close" href={backHref} aria-label="返回大厅">×</a> : <div className="room-actions">
-          {room.match && <button className="text-button match-information-link" type="button" onClick={() => focusSection('game-table')}>返回牌桌</button>}
+          {showGameInformation
+            ? <button className="text-button" type="button" popoverTarget="game-room-details">房间信息</button>
+            : room.match && <button className="text-button match-information-link" type="button" onClick={() => focusSection('game-table')}>返回牌桌</button>}
           <a className="soft-button" href={backHref}>退出房间</a>
         </div>}
       </header>
-      <div className="room-identity">
+      {!showGameInformation && <div className="room-identity">
         {waiting && cover && <img src={cover} alt="" />}
         <div><h1 id="room-title">{title}</h1>{intro && <p className="description">{intro}</p>}
           <p className="description">房间号 {room.number}</p></div>
-      </div>
+      </div>}
       <Feedback error={error || task.error} />
       {error && <button className="soft-button" type="button" onClick={retry}>重新连接</button>}
       {showGameInformation && <div ref={setRoundTarget} />}
         <section className="panel listing room-roster" aria-labelledby="room-seats">
-          <header className="section-heading">
+          {!showGameInformation && <header className="section-heading">
             <h2 id="room-seats">座位</h2>
             <span aria-label="已入座和总座位数">{room.members.length} / {room.capacity}</span>
-          </header>
+          </header>}
+          {showGameInformation && <h2 className="risk-visually-hidden" id="room-seats">座位</h2>}
           {reconnecting && <p role="status">连接中断，正在重连…</p>}
-          <p className="room-status" role="status">{waiting ? '等候开局' : needsSetup ? '座位已锁定，等待房主初始化对局。'
-            : room.pauseEpoch > 0 && continuation ? continuationStatus[continuation.phase] : '已开局，座位已锁定。'}</p>
-          {room.pauseEpoch > 0 && continuation && <p>已回席 {continuation.returned.length} / {room.members.length} 人</p>}
+          {!showGameInformation && <p className="room-status" role="status">{waiting ? '等候开局' : needsSetup ? '座位已锁定，等待房主初始化对局。'
+            : room.pauseEpoch > 0 && continuation ? continuationStatus[continuation.phase] : '已开局，座位已锁定。'}</p>}
+          {!showGameInformation && room.pauseEpoch > 0 && continuation && <p>已回席 {continuation.returned.length} / {room.members.length} 人</p>}
           {showGameInformation ? <div ref={setScoresTarget} /> : <ul className="seat-list">
             {room.members.map((member) => <li key={member.id}>
               <div className="seat-description">
@@ -584,7 +589,7 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
           </ul>}
           {waiting && isHost && room.supportsBots && room.members.length < room.capacity &&
             <button className="soft-button add-bot" type="button" disabled={busy} onClick={() => run('add-bot')}>添加 AI</button>}
-          {gameOptions && !canEditOptions && <SavedGameOptions options={gameOptions} />}
+          {gameOptions && !canEditOptions && !showGameInformation && <SavedGameOptions options={gameOptions} />}
           {waiting && me && <div className="room-controls">
             {isHost && !allReady && <p className="description">{room.members.length < room.game.minPlayers
               ? `至少需要 ${room.game.minPlayers} 人才能开局。` : '等待其他成员准备。'}</p>}
@@ -599,7 +604,27 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
             </div>
           </div>}
           {needsSetup && isHost && <button className="primary" type="button" disabled={task.busy} onClick={() => run('start')}>初始化对局</button>}
-          {continuation && <ResumeControls room={room} continuation={continuation} update={update} isHost={isHost} />}
+          <div ref={roomDetails} className="risk-room-details" id="game-room-details"
+            popover={showGameInformation ? 'auto' : undefined}
+            role={showGameInformation ? 'dialog' : undefined} aria-label={showGameInformation ? '房间信息' : undefined}>
+            {showGameInformation && <>
+              <header>
+                <h2>房间信息</h2>
+                <button className="soft-button" type="button" onClick={() => roomDetails.current?.hidePopover()}>关闭</button>
+              </header>
+              {intro && <p className="description">{intro}</p>}
+              <p className="description">房间号 {room.number}</p>
+              <p>{room.members.length} / {room.capacity} 人</p>
+              <p>{continuation ? continuationStatus[continuation.phase] : '已开局，座位已锁定。'}</p>
+              {room.pauseEpoch > 0 && continuation && <p>已回席 {continuation.returned.length} / {room.members.length} 人</p>}
+              {gameOptions && <SavedGameOptions options={gameOptions} />}
+            </>}
+            {continuation && <ResumeControls room={room} continuation={continuation} update={update} isHost={isHost} />}
+            {showGameInformation && <details className="room-game-rules">
+              <summary>游戏规则</summary>
+              <GameRules gameId={room.game.id} />
+            </details>}
+          </div>
         </section>
         {waiting && isHost && <div className="room-side">
           <section className="panel form-panel room-settings" aria-labelledby="room-settings">
@@ -621,10 +646,6 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
             busy={busy} saving={optionTask.busy} dirty={optionsDirty} stale={optionsStale} error={optionTask.error} notice={optionTask.notice}
             onChange={changeOption} onSave={saveOptions} onReset={() => { setOptionDraft(null); clearOptionStatus(); }} />}
         </div>}
-        {showGameInformation && <details className="room-game-rules">
-          <summary>游戏规则</summary>
-          <GameRules gameId={room.game.id} />
-        </details>}
     </aside>
   </div>;
 }

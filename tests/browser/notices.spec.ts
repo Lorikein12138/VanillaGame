@@ -11,7 +11,7 @@ async function createMatch(fixture: Fixture, host: Page, friend?: Page) {
   await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [riskGame.id]);
   const players = friend ? [host, friend] : [host];
   await Promise.all(players.map(async (page) => {
-    await page.goto(`${origin}/${riskGame.id}/lobby`);
+    await page.goto(`${origin}/one-more-step/lobby`);
     await expect(page.getByRole('button', { name: '创建房间' })).toBeVisible();
   }));
   async function post(page: Page, path: string, data: object) {
@@ -37,7 +37,7 @@ async function createMatch(fixture: Fixture, host: Page, friend?: Page) {
   await fixture.pool.query(`UPDATE matches SET state = $2, decision_actor_id = $3, decision_opened_at = clock_timestamp(),
     decision_deadline_at = clock_timestamp() + interval '30 seconds' WHERE room_id = $1`,
   [room.id, JSON.stringify(initial.state), room.viewerId]);
-  await Promise.all(players.map((page) => page.goto(`${origin}/${riskGame.id}/game/${room.number}`)));
+  await Promise.all(players.map((page) => page.goto(`${origin}/one-more-step/game/${room.number}`)));
   await expect(host.getByRole('button', { name: '抽一张' })).toBeVisible();
   return actions;
 }

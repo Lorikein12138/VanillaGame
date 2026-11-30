@@ -5,6 +5,7 @@ import rateLimit from '@fastify/rate-limit';
 import staticFiles from '@fastify/static';
 import Fastify from 'fastify';
 import type { Pool } from 'pg';
+import { riskGame, riskGameSlug } from '../shared/risk-300.ts';
 import { createAdminAuth } from './admin-auth.ts';
 import { authRoutes, createAuth } from './auth.ts';
 import type { Config } from './config.ts';
@@ -91,7 +92,7 @@ export async function createApp({
       if (gameId === 'api' || gameId === 'assets') return reply.callNotFound();
       return reply.redirect(`/${encodeURIComponent(gameId)}/lobby`);
     });
-    const pages = ['/', '/:gameId/lobby', '/:gameId/lobby/invite', '/:gameId/room/:number',
+    const pages = ['/', '/:gameId/lobby', '/:gameId/lobby/invite', `/${riskGame.id}/lobby/create`, `/${riskGameSlug}/lobby/create`, '/:gameId/room/:number',
       '/:gameId/room/:number/:code', '/:gameId/game/:number', '/rooms/:id', '/invite', '/invite/resume', '/account',
       '/matches', '/matches/', '/my-matches', '/my-matches/', '/results',
       '/login', '/register', '/forgot', '/verify', '/reset', '/results/:playerId',

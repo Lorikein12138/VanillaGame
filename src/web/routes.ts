@@ -1,8 +1,11 @@
 import type { MatchBinding } from '../shared/platform.ts';
+import { riskGame, riskGameSlug } from '../shared/risk-300.ts';
 
-export const gameUrl = (id: string) => `/${encodeURIComponent(id)}/lobby`;
+const gamePath = (id: string) => `/${encodeURIComponent(id === riskGame.id ? riskGameSlug : id)}`;
+
+export const gameUrl = (id: string) => `${gamePath(id)}/lobby`;
 export const roomUrl = (gameId: string, number: string, started = false) =>
-  `/${encodeURIComponent(gameId)}/${started ? 'game' : 'room'}/${encodeURIComponent(number)}`;
+  `${gamePath(gameId)}/${started ? 'game' : 'room'}/${encodeURIComponent(number)}`;
 export const privateInviteUrl = (gameId: string, number: string, code: string) =>
   `${roomUrl(gameId, number)}/${encodeURIComponent(code)}`;
 export const resultsUrl = (id: string) => `/results/${encodeURIComponent(id)}`;
@@ -26,6 +29,8 @@ export function matchQuery({ matchId, presenceGeneration }: MatchBinding) {
 export function canonicalPage(url: URL) {
   if (url.pathname === '/') resolveLegacyPage(url);
   if (/^\/[^/]+\/lobby\/create$/.test(url.pathname)) url.pathname = url.pathname.slice(0, -'/create'.length);
+  const [, game, route] = /^\/([^/]+)(\/(?:lobby(?:\/invite)?|room\/[^/]+(?:\/[^/]+)?|game\/[^/]+)\/?)$/.exec(url.pathname) ?? [];
+  if (pathSegment(game) === riskGame.id) url.pathname = gamePath(riskGame.id) + route;
   if (url.pathname === '/invite/resume') {
     url.pathname = '/';
     url.search = '';
@@ -88,4 +93,9 @@ export function pathSegment(value = '') {
   } catch {
     return '';
   }
+}
+
+export function gameIdFromPath(segment: string) {
+  const game = pathSegment(segment);
+  return game === riskGameSlug ? riskGame.id : game;
 }

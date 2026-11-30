@@ -35,7 +35,6 @@ export function AccountPage({ player, onPlayer }: { player: Player; onPlayer: (p
           <a className="primary" href="/login">登录账号</a>
           <a className="soft-button" href="/register">注册账号</a>
         </div>}
-        {player.role === 'admin' && <a className="soft-button" href="/console">管理后台</a>}
       </div>
       <section aria-labelledby="profile-heading">
         <h2 id="profile-heading">个人资料</h2>

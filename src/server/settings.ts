@@ -8,7 +8,7 @@ import type { Config } from './config.ts';
 import { transaction } from './database.ts';
 import { decryptSecret, encryptSecret } from './security.ts';
 import { emailAddress, empty, HttpError, parse } from './schemas.ts';
-import type { Auth } from './auth.ts';
+import type { AdminAuth } from './admin-auth.ts';
 
 interface SettingsRow {
   guest_can_create: boolean;
@@ -102,7 +102,7 @@ export function createMailer(pool: Pool, key: Buffer | null, deliver: Deliver = 
 export type Mailer = ReturnType<typeof createMailer>;
 export type MailDelivery = Deliver;
 
-export function settingsRoutes(app: FastifyInstance, pool: Pool, config: Config, auth: Auth, sendMail: Mailer) {
+export function settingsRoutes(app: FastifyInstance, pool: Pool, config: Config, auth: AdminAuth, sendMail: Mailer) {
   app.get('/api/admin/settings', async (request) => {
     await auth.requireAdmin(request);
     const { rows: [row] } = await pool.query<SettingsRow>('SELECT * FROM settings WHERE id = 1');
@@ -148,7 +148,7 @@ export function settingsRoutes(app: FastifyInstance, pool: Pool, config: Config,
   app.post('/api/admin/smtp/test', { config: { rateLimit: { max: 4, timeWindow: '1 minute' } } }, async (request) => {
     const admin = await auth.requireAdmin(request);
     parse(empty, request.body);
-    await sendMail.send({ to: admin.email!, subject: 'VanillaGame 邮件测试', text: 'VanillaGame 已通过当前 SMTP 设置发送此邮件。' });
+    await sendMail.send({ to: admin.email, subject: 'VanillaGame 邮件测试', text: 'VanillaGame 已通过当前 SMTP 设置发送此邮件。' });
     return { ok: true };
   });
 }

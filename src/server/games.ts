@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import type { GameOptions, GameSummary } from '../shared/platform.ts';
-import type { Auth } from './auth.ts';
+import type { AdminAuth } from './admin-auth.ts';
 import type { GameModule } from './game-module.ts';
 import { registerGameOptions } from './game-options.ts';
 import { HttpError, parse } from './schemas.ts';
@@ -97,7 +97,7 @@ export async function createGameCatalog(pool: Pool, modules: readonly GameModule
 
 export type GameCatalog = Awaited<ReturnType<typeof createGameCatalog>>;
 
-export function gameRoutes(app: FastifyInstance, catalog: GameCatalog, auth: Auth) {
+export function gameRoutes(app: FastifyInstance, catalog: GameCatalog, auth: AdminAuth) {
   app.get('/api/games', async () => ({ games: await catalog.publicGames() }));
 
   app.get('/api/admin/games', async (request) => {

@@ -1,7 +1,6 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Player } from '../shared/platform.ts';
 import type { AuthView } from './auth-page.tsx';
 import { Feedback, Page } from './components.tsx';
 import { NavIcon } from './nav-icon.tsx';
@@ -37,7 +36,7 @@ function savedCollapse() {
   }
 }
 
-function Workbench({ path, player, children }: { path: string; player: Player | null; children: ReactNode }) {
+function Workbench({ path, children }: { path: string; children: ReactNode }) {
   const [desktopCollapsed, setDesktopCollapsed] = useState(savedCollapse);
   const [compact, setCompact] = useState(() => matchMedia(compactViewport).matches);
   const [compactOpen, setCompactOpen] = useState(false);
@@ -54,7 +53,6 @@ function Workbench({ path, player, children }: { path: string; player: Player | 
     { icon: 'rooms', label: '对局', href: '/matches' },
     { icon: 'results', label: '战绩', href: '/results' },
     { icon: 'account', label: '账户', href: '/account' },
-    ...(player?.role === 'admin' ? [{ icon: 'admin', label: '管理', href: '/console' }] as const : []),
   ] as const;
 
   useEffect(() => {
@@ -167,6 +165,22 @@ class RouteErrorBoundary extends Component<{ children: ReactNode }, { failed: bo
 function App() {
   const url = useLocation();
   const path = url.pathname.replace(/\/$/, '') || '/';
+  if (path === '/console' || path === '/console/login') return <ConsoleApp url={url} path={path} />;
+  return <PlayerApp url={url} path={path} />;
+}
+
+function ConsoleApp({ url, path }: { url: URL; path: string }) {
+  const visited = useRef(url.href);
+  return <NoticeProvider scope={path}><Workbench path={path}>
+    <RouteErrorBoundary>
+      <Suspense fallback={<p role="status" className="route-status">正在加载页面…</p>}>
+        <RouteView href={url.href} visited={visited}><AdminPage login={path === '/console/login'} /></RouteView>
+      </Suspense>
+    </RouteErrorBoundary>
+  </Workbench></NoticeProvider>;
+}
+
+function PlayerApp({ url, path }: { url: URL; path: string }) {
   const [, routeRoot, routeKind, routeTarget, inviteCode, extra] = path.split('/');
   const gameId = pathSegment(routeRoot);
   const roomNumber = pathSegment(routeTarget);
@@ -186,7 +200,6 @@ function App() {
   else if (routeRoot === 'results' && routeKind && !routeTarget) content = loading ? sessionWait
     : <ResultsPage key={player?.id} playerId={pathSegment(routeKind)} />;
   else if (authView) content = loading ? sessionWait : <AuthPage view={authView} player={player} onLogin={onPlayer} />;
-  else if (path === '/console') content = <AdminPage player={player} loading={loading} />;
   else if (gameId && routeKind === 'lobby' && routeTarget === 'invite' && !inviteCode) content = <InvitePage gameId={gameId} player={player} loading={loading} onPlayer={onPlayer} />;
   else if (gameId && routeKind === 'lobby' && !routeTarget) content = <GameLobby gameId={gameId} player={player} />;
   else if (path === '/invite') content = <InvitePage player={player} loading={loading} onPlayer={onPlayer} />;
@@ -203,7 +216,7 @@ function App() {
       : path === '/matches' ? <MyMatchesPage key={player.id} player={player} /> : <OwnResultsPage key={player.id} player={player} />);
   } else content = <Page title="未找到页面"><p>请检查地址或从主页继续浏览。</p></Page>;
 
-  return <NoticeProvider scope={routeKey + credentialHash}><Workbench path={path} player={player}>
+  return <NoticeProvider scope={routeKey + credentialHash}><Workbench path={path}>
     {error && sessionProblem}
     <RouteErrorBoundary key={routeKey + credentialHash}>
       <Suspense fallback={loadingRoute}>

@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import type { Session } from '../../src/shared/platform.ts';
 import { optionGameId, optionModules } from '../fixtures/game-options.ts';
 import { client } from '../fixtures/room-client.ts';
-import { fixtureAdmin, fixtureGame, roomFixtureModules, startRoomFixture } from '../fixtures/rooms.ts';
+import { fixtureAdmin, fixtureGame, fixturePlayer, roomFixtureModules, seedFixturePlayer, startRoomFixture } from '../fixtures/rooms.ts';
 
 async function expectWithinViewport(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()!.width);
@@ -153,19 +153,20 @@ test('serializes a pending guest request and account login across tabs', async (
     await route.continue();
   });
   try {
+    await seedFixturePlayer(fixture.pool);
     await page.goto(fixture.origin);
     await requested.promise;
     await login.goto(fixture.origin + '/login');
     await expect(login.getByText('正在读取会话…')).toBeVisible();
     await expect(login.getByRole('button', { name: '登录', exact: true })).toHaveCount(0);
     release.resolve();
-    await login.getByRole('textbox', { name: '邮箱' }).fill(fixtureAdmin.email);
-    await login.getByLabel('密码', { exact: true }).fill(fixtureAdmin.password);
+    await login.getByRole('textbox', { name: '邮箱' }).fill(fixturePlayer.email);
+    await login.getByLabel('密码', { exact: true }).fill(fixturePlayer.password);
     await login.getByRole('button', { name: '登录', exact: true }).click();
     await expect(login).toHaveURL(fixture.origin + '/account');
-    await expect(page.getByRole('link', { name: '管理', exact: true })).toBeVisible();
+    await expect(login.getByRole('link', { name: '管理后台' })).toHaveCount(0);
     const { player } = await page.request.get(fixture.origin + '/api/session').then((response) => response.json()) as Session;
-    expect(player).toMatchObject({ kind: 'account', email: fixtureAdmin.email });
+    expect(player).toMatchObject({ kind: 'account', email: fixturePlayer.email });
     expect(guestRequests).toHaveLength(1);
   } finally {
     release.resolve();
@@ -286,11 +287,11 @@ test('admin dropdown supports themed options, keyboard and touch at every width'
   const password = process.env.BROWSER_ADMIN_PASSWORD;
   if (!email || !password) throw new Error('Set BROWSER_ADMIN_EMAIL and BROWSER_ADMIN_PASSWORD for the isolated app.');
 
-  await page.goto('/login');
+  await page.goto('/console/login');
   await page.getByRole('textbox', { name: '邮箱' }).fill(email);
   await page.getByLabel('密码', { exact: true }).fill(password);
-  await page.getByRole('button', { name: '登录' }).click();
-  await page.getByRole('link', { name: '管理后台' }).click();
+  await page.getByRole('button', { name: '登录后台' }).click();
+  await expect(page).toHaveURL('/console');
   await expect(page.getByRole('heading', { name: '游客权限和会话期限' })).toBeVisible();
   await expect(page.getByRole('spinbutton', { name: '暂停对局（小时）' })).toHaveCount(0);
   const retention = page.getByRole('spinbutton', { name: '游客会话（小时）' });
@@ -353,4 +354,52 @@ test('admin dropdown supports themed options, keyboard and touch at every width'
   await sender.focus();
   await expect(list).toHaveCount(0);
   await expectWithinViewport(page);
+});
+
+test('console signs in independently and returns to its login when the session expires', async ({ page, context }) => {
+  const fixture = await startRoomFixture(true);
+  const playerRequests: string[] = [];
+  context.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/session' || path === '/api/auth/guest') playerRequests.push(path);
+  });
+  try {
+    await page.goto(fixture.origin + '/?view=admin');
+    await expect(page).toHaveURL(fixture.origin + '/console/login');
+    await expect(page.getByRole('heading', { name: '管理后台登录' })).toBeVisible();
+    expect(playerRequests).toEqual([]);
+    await expectWithinViewport(page);
+
+    async function logIn() {
+      await page.getByRole('textbox', { name: '邮箱' }).fill(fixtureAdmin.email);
+      await page.getByLabel('密码', { exact: true }).fill(fixtureAdmin.password);
+      await page.getByRole('button', { name: '登录后台' }).click();
+      await expect(page).toHaveURL(fixture.origin + '/console');
+      await expect(page.getByRole('heading', { name: '游客权限和会话期限' })).toBeVisible();
+      await expect(page.getByText('已停用', { exact: true })).toBeVisible();
+    }
+
+    await logIn();
+    expect(playerRequests).toEqual([]);
+    expect((await context.cookies(fixture.origin)).map(({ name }) => name)).toEqual(['vanillagame-admin']);
+    const headers = { origin: fixture.origin };
+    const guest = await page.request.post(`${fixture.origin}/api/auth/guest`, { headers, data: {} });
+    expect(guest.ok()).toBe(true);
+    const player = (await guest.json() as Session).player;
+    await page.getByRole('button', { name: '退出后台' }).click();
+    await expect(page).toHaveURL(fixture.origin + '/console/login');
+    await expect(page.getByRole('button', { name: '登录后台' })).toBeVisible();
+    expect(await page.request.get(fixture.origin + '/api/session').then((response) => response.json())).toEqual({ player });
+    expect((await context.cookies(fixture.origin)).map(({ name }) => name)).toEqual(['vanillagame']);
+
+    await logIn();
+    await fixture.pool.query('UPDATE admin_sessions SET expires_at = clock_timestamp()');
+    await page.getByRole('button', { name: '保存平台设置' }).click();
+    await expect(page).toHaveURL(fixture.origin + '/console/login');
+    await expect(page.getByRole('alert')).toHaveText('后台会话已过期，请重新登录。');
+    await expectWithinViewport(page);
+  } finally {
+    await context.close();
+    await fixture.close();
+  }
 });

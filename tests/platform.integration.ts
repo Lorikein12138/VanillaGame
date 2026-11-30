@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import type { FastifyInstance, InjectOptions } from 'fastify';
-import type { PlatformSettings, Session } from '../src/shared/platform.ts';
+import type { AdminSession, PlatformSettings, Session } from '../src/shared/platform.ts';
+import { bootstrapAdmin } from '../src/server/admin-auth.ts';
 import { createApp } from '../src/server/app.ts';
-import { bootstrapAdmin } from '../src/server/auth.ts';
 import { readConfig } from '../src/server/config.ts';
 import { connect, migrate } from '../src/server/database.ts';
 import { digestToken } from '../src/server/security.ts';
@@ -17,17 +17,23 @@ const password = 'Unrelated-test-password-12';
 const replacement = 'Replacement-password-fixture';
 
 function browser(app: FastifyInstance, ip: number) {
-  let cookie = '';
+  const cookies = new Map<string, string>();
+  const cookieHeader = () => Array.from(cookies, ([name, value]) => `${name}=${value}`).join('; ');
   return {
-    get cookie() { return cookie; },
+    get cookie() { return cookieHeader(); },
+    cookies,
     async send(method: InjectOptions['method'], url: string, payload?: object) {
       const response = await app.inject({ method, url, payload, remoteAddress: `127.0.0.${ip}`, headers: {
         origin: publicUrl,
         ...(payload ? { 'content-type': 'application/json' } : {}),
-        ...(cookie ? { cookie } : {}),
+        cookie: cookieHeader(),
       } });
       const setCookie = response.headers['set-cookie'];
-      if (typeof setCookie === 'string') cookie = setCookie.split(';', 1)[0];
+      for (const entry of [setCookie ?? []].flat()) {
+        const [name, value] = entry.split(';', 1)[0].split('=', 2);
+        if (value) cookies.set(name, value);
+        else cookies.delete(name);
+      }
       return response;
     },
   };
@@ -55,7 +61,8 @@ test('platform lifecycle against isolated PostgreSQL', { timeout: 30_000 }, asyn
     });
     await bootstrapAdmin(pool, config.admin);
     await bootstrapAdmin(pool, { email: 'another@example.com', password });
-    assert.equal((await pool.query(`SELECT 1 FROM principals WHERE role = 'admin'`)).rowCount, 1);
+    assert.equal((await pool.query('SELECT 1 FROM admin_accounts')).rowCount, 1);
+    assert.equal((await pool.query('SELECT 1 FROM principals')).rowCount, 0);
     const outbox: MailMessage[] = [];
     const deliveredPasswords: (string | null)[] = [];
     const server = await createApp({ config, pool, async deliverMail(_smtp, smtpPassword, message) {
@@ -89,7 +96,9 @@ test('platform lifecycle against isolated PostgreSQL', { timeout: 30_000 }, asyn
       assert.equal((await anonymous.send('GET', `/api/users/${profile.id}/results`)).statusCode, 404);
       assert.equal((await player.send('GET', `/api/users/${profile.id}/results`)).statusCode, 404);
       assert.equal((await player.send('PATCH', '/api/me', { resultsPublic: true })).statusCode, 403);
-      assert.equal((await player.send('GET', '/api/admin/settings')).statusCode, 403);
+      const denied = await player.send('GET', '/api/admin/settings');
+      assert.equal(denied.statusCode, 401);
+      assert.equal(denied.json().code, 'ADMIN_SESSION_REQUIRED');
       assert.equal((await anonymous.send('GET', '/api/admin/settings')).statusCode, 401);
     });
 
@@ -99,7 +108,13 @@ test('platform lifecycle against isolated PostgreSQL', { timeout: 30_000 }, asyn
       const resetWithoutMail = await anonymous.send('POST', '/api/auth/request-password-reset', { email: 'disabled@example.com' });
       assert.equal(resetWithoutMail.json().code, 'SMTP_UNAVAILABLE');
       assert.equal((await pool.query('SELECT 1 FROM registrations')).rowCount, 0);
-      assert.equal((await admin.send('POST', '/api/auth/login', { email: adminEmail, password })).statusCode, 200);
+      const login = await admin.send('POST', '/api/admin/auth/login', { email: adminEmail, password });
+      assert.equal(login.statusCode, 200);
+      assert.deepEqual(Object.keys(login.json<AdminSession>().admin!).sort(), ['email', 'id']);
+      assert.match(String(login.headers['set-cookie']), /^__Host-vanillagame-admin=.*; Max-Age=2592000; Path=\/;.*HttpOnly.*Secure.*SameSite=Lax/);
+      assert.deepEqual((await admin.send('GET', '/api/session')).json(), { player: null });
+      assert.equal((await admin.send('GET', '/api/me/rooms')).statusCode, 401);
+      assert.equal((await player.send('POST', '/api/admin/smtp/test', {})).statusCode, 401);
       const smtp = { enabled: true, host: 'mail.example.com', port: 587, tls: 'starttls', username: 'mailer', sender: 'games@example.com' };
       const changed = await admin.send('PATCH', '/api/admin/settings', {
         guestCanCreate: false, guestCanJoin: false, guestSessionHours: 4, accountSessionDays: 14,
@@ -194,6 +209,64 @@ test('platform lifecycle against isolated PostgreSQL', { timeout: 30_000 }, asyn
       assert.equal((await second.send('POST', '/api/auth/login', { email: 'test@example.com', password: replacement })).statusCode, 200);
       assert.equal((await second.send('POST', '/api/auth/logout', {})).statusCode, 200);
       assert.deepEqual((await second.send('GET', '/api/session')).json(), { player: null });
+    });
+
+    await t.test('same-email player and administrator can coexist and revoke only their own cookies', async () => {
+      const shared = browser(server, 7);
+      const playerPassword = 'Player-password-at-admin-address';
+      const newPassword = 'New-player-password-at-admin-address';
+      const adminCookie = '__Host-vanillagame-admin';
+      const playerCookie = '__Host-vanillagame';
+      const settings = '/api/admin/settings';
+      const adminLogin = '/api/admin/auth/login';
+      const playerLogin = '/api/auth/login';
+      const oldLogin = await shared.send('POST', playerLogin, { email: adminEmail, password });
+      assert.equal(oldLogin.statusCode, 401);
+      const csrf = await server.inject({ method: 'POST', url: adminLogin, payload: { email: adminEmail, password } });
+      assert.equal(csrf.json().code, 'INVALID_ORIGIN');
+      assert.equal((await shared.send('POST', adminLogin, { email: adminEmail.toUpperCase(), password })).statusCode, 200);
+      const superseded = shared.cookies.get(adminCookie)!;
+      assert.equal((await shared.send('POST', adminLogin, { email: adminEmail, password })).statusCode, 200);
+      const firstAdminToken = shared.cookies.get(adminCookie)!;
+      assert.notEqual(superseded, firstAdminToken);
+      assert.equal((await server.inject({ url: settings, headers: { cookie: `${adminCookie}=${superseded}` } })).statusCode, 401);
+      assert.deepEqual((await server.inject({ url: '/api/session', headers: { cookie: `${playerCookie}=${firstAdminToken}` } })).json(), { player: null });
+
+      const mailBefore = outbox.length;
+      assert.equal((await shared.send('POST', '/api/auth/request-password-reset', { email: adminEmail })).statusCode, 202);
+      assert.equal(outbox.length, mailBefore);
+      assert.equal((await shared.send('POST', '/api/auth/register', { email: adminEmail, password: playerPassword, displayName: '同邮箱玩家' })).statusCode, 202);
+      const player = (await shared.send('POST', '/api/auth/verify-email', { token: tokenFromLatestMail(), password: playerPassword })).json<Session>().player!;
+      const activeAdmin = (await shared.send('GET', '/api/admin/session')).json<AdminSession>().admin!;
+      assert.equal(player.email, adminEmail);
+      assert.equal(activeAdmin.email, adminEmail);
+      assert.notEqual(player.id, activeAdmin.id);
+      assert.equal(shared.cookies.get(adminCookie), firstAdminToken);
+      const playerToken = shared.cookies.get(playerCookie)!;
+      assert.equal((await server.inject({ url: settings, headers: { cookie: `${adminCookie}=${playerToken}` } })).statusCode, 401);
+      assert.equal((await server.inject({ url: settings, headers: { cookie: `${playerCookie}=${playerToken}` } })).statusCode, 401);
+      assert.equal((await shared.send('POST', adminLogin, { email: adminEmail, password: playerPassword })).statusCode, 401);
+      assert.equal((await shared.send('POST', playerLogin, { email: adminEmail, password: playerPassword })).statusCode, 200);
+
+      assert.equal((await shared.send('POST', '/api/auth/request-password-reset', { email: adminEmail })).statusCode, 202);
+      for (let attempt = 0; attempt < 20 && !outbox.at(-1)?.subject.includes('重设'); attempt++) await setTimeout(30);
+      assert.equal((await shared.send('POST', '/api/auth/reset-password', { token: tokenFromLatestMail(), password: newPassword })).statusCode, 200);
+      assert.deepEqual((await shared.send('GET', '/api/session')).json(), { player: null });
+      assert.equal((await shared.send('GET', settings)).statusCode, 200);
+      assert.equal((await shared.send('POST', adminLogin, { email: adminEmail, password: newPassword })).statusCode, 401);
+      assert.equal((await shared.send('POST', adminLogin, { email: adminEmail, password })).statusCode, 200);
+      assert.equal((await shared.send('POST', playerLogin, { email: adminEmail, password: newPassword })).statusCode, 200);
+
+      const playerLogout = await shared.send('POST', '/api/auth/logout', {});
+      assert.match(String(playerLogout.headers['set-cookie']), /^__Host-vanillagame=;/);
+      assert.equal((await shared.send('GET', settings)).statusCode, 200);
+      assert.equal((await shared.send('POST', playerLogin, { email: adminEmail, password: newPassword })).statusCode, 200);
+      const revokedAdmin = shared.cookies.get(adminCookie)!;
+      const adminLogout = await shared.send('POST', '/api/admin/auth/logout', {});
+      assert.match(String(adminLogout.headers['set-cookie']), /^__Host-vanillagame-admin=;/);
+      assert.deepEqual((await shared.send('GET', '/api/admin/session')).json(), { admin: null });
+      assert.equal((await server.inject({ url: settings, headers: { cookie: `${adminCookie}=${revokedAdmin}` } })).statusCode, 401);
+      assert.equal((await shared.send('GET', '/api/session')).json<Session>().player?.id, player.id);
     });
   } finally {
     await app?.close();

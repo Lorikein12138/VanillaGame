@@ -1,17 +1,18 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { limits } from '../shared/platform.ts';
-import type { ManagedGame, PlatformSettings, Player, SmtpSettings } from '../shared/platform.ts';
-import { api, field, useQuery, useTask } from './api.ts';
+import type { AdminAccount, AdminSession, ManagedGame, PlatformSettings, SmtpSettings } from '../shared/platform.ts';
+import { ApiError, api, field, useQuery, useTask } from './api.ts';
 import { Dropdown, Feedback, Page } from './components.tsx';
+import { navigate } from './navigation.ts';
 
-function PermissionForm({ settings }: { settings: PlatformSettings }) {
+function PermissionForm({ settings, request }: { settings: PlatformSettings; request: typeof api }) {
   const task = useTask();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     void task.run(async () => {
-      await api('/admin/settings', 'PATCH', {
+      await request('/admin/settings', 'PATCH', {
         guestCanCreate: data.has('guestCanCreate'),
         guestCanJoin: data.has('guestCanJoin'),
         guestSessionHours: Number(field(data, 'guestSessionHours')),
@@ -33,7 +34,7 @@ function PermissionForm({ settings }: { settings: PlatformSettings }) {
           <label className="field">游客会话（小时）
             <input type="number" inputMode="numeric" name="guestSessionHours" min={1} max={limits.guestSessionHours} required defaultValue={settings.guestSessionHours} />
           </label>
-          <label className="field">账号会话（天）
+          <label className="field">玩家账号会话（天）
             <input type="number" inputMode="numeric" name="accountSessionDays" min={1} max={limits.accountSessionDays} required defaultValue={settings.accountSessionDays} />
           </label>
         </div>
@@ -48,7 +49,7 @@ const tlsOptions: { value: SmtpSettings['tls']; label: string }[] = [
   { value: 'implicit', label: '隐式 TLS' },
 ];
 
-function MailForm({ settings, recipient }: { settings: PlatformSettings['smtp']; recipient: string | null }) {
+function MailForm({ settings, recipient, request }: { settings: PlatformSettings['smtp']; recipient: string; request: typeof api }) {
   const [tls, setTls] = useState(settings.tls);
   const [stored, setStored] = useState(settings);
   const task = useTask();
@@ -59,7 +60,7 @@ function MailForm({ settings, recipient }: { settings: PlatformSettings['smtp'];
     const form = event.currentTarget;
     const data = new FormData(form);
     void task.run(async () => {
-      const result = await api<PlatformSettings>('/admin/settings', 'PATCH', { smtp: {
+      const result = await request<PlatformSettings>('/admin/settings', 'PATCH', { smtp: {
         enabled: data.has('enabled'),
         host: field(data, 'host'),
         port: Number(field(data, 'port')),
@@ -101,17 +102,17 @@ function MailForm({ settings, recipient }: { settings: PlatformSettings['smtp'];
     </form>
     <div className="test-mail">
       <button className="soft-button" type="button" disabled={!stored.enabled || task.busy || test.busy} onClick={() => void test.run(async () => {
-        await api('/admin/smtp/test', 'POST', {});
+        await request('/admin/smtp/test', 'POST', {});
         return '测试邮件已发送。';
       })}>{test.busy ? '正在发送…' : '发送测试邮件'}</button>
-      {recipient && <p className="field-help">发送到管理员邮箱 {recipient}。</p>}
+      <p className="field-help">发送到管理员邮箱 {recipient}。</p>
       <Feedback error={test.error} notice={test.notice} />
     </div>
   </section>;
 }
 
-function GameSettings() {
-  const catalog = useQuery<{ games: ManagedGame[] }>('/admin/games');
+function GameSettings({ request }: { request: typeof api }) {
+  const catalog = useQuery<{ games: ManagedGame[] }>('/admin/games', request);
   const [updated, setUpdated] = useState<ManagedGame[]>();
   const task = useTask();
   const games = updated ?? catalog.data?.games;
@@ -128,7 +129,7 @@ function GameSettings() {
           <p>{game.enabled ? '已启用' : '已停用'}</p>
         </div>
         <button className={game.enabled ? 'soft-button' : 'primary'} type="button" disabled={task.busy} onClick={() => void task.run(async () => {
-          const result = await api<{ games: ManagedGame[] }>(`/admin/games/${game.id}`, 'PATCH', { enabled: !game.enabled });
+          const result = await request<{ games: ManagedGame[] }>(`/admin/games/${game.id}`, 'PATCH', { enabled: !game.enabled });
           setUpdated(result.games);
           return '游戏状态已保存。';
         })}>{game.enabled ? '停用' : '启用'}</button>
@@ -137,25 +138,86 @@ function GameSettings() {
   </section>;
 }
 
-function Settings({ player }: { player: Player }) {
-  const settings = useQuery<PlatformSettings>('/admin/settings');
+function Settings({ admin, onExpired, onLogout }: { admin: AdminAccount; onExpired: () => void; onLogout: () => void }) {
+  const request = useCallback(async <T,>(path: string, method?: string, body?: object, signal?: AbortSignal): Promise<T> => {
+    try {
+      return await api<T>(path, method, body, signal);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'ADMIN_SESSION_REQUIRED') onExpired();
+      throw error;
+    }
+  }, [onExpired]);
+  const settings = useQuery<PlatformSettings>('/admin/settings', request);
+  const logout = useTask();
   return <>
+    <div className="panel form-panel">
+      <p>{admin.email}</p>
+      <button className="soft-button" type="button" disabled={logout.busy} onClick={() => void logout.run(async () => {
+        await api('/admin/auth/logout', 'POST', {});
+        onLogout();
+      })}>退出后台</button>
+      <Feedback error={logout.error} />
+    </div>
     <Feedback error={settings.error} />
     {!settings.data && !settings.error && <p role="status">正在读取平台设置…</p>}
     {settings.data && <div className="admin-layout">
-      <PermissionForm settings={settings.data} />
-      <MailForm settings={settings.data.smtp} recipient={player.email} />
-      <GameSettings />
+      <PermissionForm settings={settings.data} request={request} />
+      <MailForm settings={settings.data.smtp} recipient={admin.email} request={request} />
+      <GameSettings request={request} />
     </div>}
   </>;
 }
 
-export function AdminPage({ player, loading }: { player: Player | null; loading: boolean }) {
-  return <Page title="管理后台">
-    {loading ? <p role="status">正在验证管理员身份…</p> : player?.role === 'admin'
-      ? <Settings player={player} />
-      : <div className="panel form-panel"><Feedback error="此页面需要管理员权限。" />
-        {!player && <a href="/login">登录账号</a>}
-      </div>}
+function AdminLogin({ expired, onLogin }: { expired: boolean; onLogin: () => void }) {
+  const task = useTask();
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    void task.run(async () => {
+      await api('/admin/auth/login', 'POST', { email: field(data, 'email'), password: field(data, 'password') });
+      onLogin();
+    });
+  }
+
+  return <Page title="管理后台登录">
+    <div className="panel form-panel">
+      <Feedback error={task.error || (expired ? '后台会话已过期，请重新登录。' : '')} />
+      <form onSubmit={submit}>
+        <fieldset disabled={task.busy}>
+          <label className="field">邮箱<input name="email" type="email" autoComplete="username" maxLength={254} required /></label>
+          <label className="field">密码<input name="password" type="password" autoComplete="current-password" maxLength={limits.passwordMax} required /></label>
+          <button className="primary" type="submit">{task.busy ? '正在登录…' : '登录后台'}</button>
+        </fieldset>
+      </form>
+    </div>
   </Page>;
+}
+
+export function AdminPage({ login }: { login: boolean }) {
+  const { data, error, loading, reload } = useQuery<AdminSession>('/admin/session');
+  const [expired, setExpired] = useState(false);
+  const signedIn = Boolean(data?.admin);
+  const onExpired = useCallback(() => {
+    setExpired(true);
+    reload();
+  }, [reload]);
+
+  function onSessionChange() {
+    setExpired(false);
+    reload();
+  }
+
+  useEffect(() => {
+    if (!loading && !error && login === signedIn) navigate(signedIn ? '/console' : '/console/login', { replace: true });
+  }, [error, loading, login, signedIn]);
+
+  if (loading || error || login === signedIn) return <Page title="管理后台">
+    {error ? <><Feedback error={error} /><button className="soft-button" type="button" onClick={reload}>重试</button></>
+      : <p role="status">正在验证管理员身份…</p>}
+  </Page>;
+  if (data?.admin) return <Page title="管理后台">
+    <Settings admin={data.admin} onExpired={onExpired} onLogout={onSessionChange} />
+  </Page>;
+  return <AdminLogin expired={expired} onLogin={onSessionChange} />;
 }

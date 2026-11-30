@@ -3,17 +3,26 @@ import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import type { GameSummary } from '../../src/shared/platform.ts';
 import { createApp } from '../../src/server/app.ts';
-import { bootstrapAdmin } from '../../src/server/auth.ts';
+import { bootstrapAdmin } from '../../src/server/admin-auth.ts';
 import { readConfig } from '../../src/server/config.ts';
 import { connect, migrate } from '../../src/server/database.ts';
 import { defineGame } from '../../src/server/game-module.ts';
 import type { GameModule } from '../../src/server/game-module.ts';
 import type { MailMessage } from '../../src/server/settings.ts';
+import { hashPassword } from '../../src/server/security.ts';
 import { z } from 'zod';
 
 export const fixtureGame: GameSummary = { id: 'room-fixture', version: '2', default: true, name: '房间验收模块', minPlayers: 2, maxPlayers: 4 };
 export const olderFixtureGame: GameSummary = { ...fixtureGame, version: '1', default: false };
 export const fixtureAdmin = { email: 'room-admin@example.com', password: 'room-integration-admin-fixture' };
+export const fixturePlayer = { email: 'room-player@example.com', password: 'room-integration-player-fixture' };
+export const fixturePlayerName = '验收玩家';
+
+export async function seedFixturePlayer(pool: Pool) {
+  await pool.query(`INSERT INTO principals (id, kind, display_name, email, password_hash, verified_at)
+    VALUES ($1, 'account', $2, $3, $4, now())`,
+  [randomUUID(), fixturePlayerName, fixturePlayer.email, await hashPassword(fixturePlayer.password)]);
+}
 
 const fixtureState = z.strictObject({
   count: z.number().int().nonnegative(),

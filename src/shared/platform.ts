@@ -9,7 +9,6 @@ export const limits = {
 export interface Player {
   id: string;
   kind: 'guest' | 'account';
-  role: 'player' | 'admin';
   displayName: string;
   email: string | null;
   resultsPublic: boolean;
@@ -17,6 +16,15 @@ export interface Player {
 
 export interface Session {
   player: Player | null;
+}
+
+export interface AdminAccount {
+  id: string;
+  email: string;
+}
+
+export interface AdminSession {
+  admin: AdminAccount | null;
 }
 
 export interface GameSummary {

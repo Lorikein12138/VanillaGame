@@ -34,7 +34,7 @@ async function until<T>(get: () => Promise<T>, condition: (value: T) => boolean,
 
 async function configuredRoom(fixture: Fixture) {
   const admin = client(fixture.origin);
-  assert.equal((await admin.request('/auth/login', 'POST', fixtureAdmin)).status, 200);
+  assert.equal((await admin.request('/admin/auth/login', 'POST', fixtureAdmin)).status, 200);
   assert.equal((await admin.request(`/admin/games/${riskGame.id}`, 'PATCH', { enabled: true })).status, 200);
   const owner = client(fixture.origin);
   await owner.guest();

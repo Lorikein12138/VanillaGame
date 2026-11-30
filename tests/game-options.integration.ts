@@ -24,7 +24,7 @@ async function snapshot(request: Promise<Response>, status = 200): Promise<RoomV
 
 async function enable(origin: string) {
   const admin = client(origin);
-  assert.equal((await admin.request('/auth/login', 'POST', fixtureAdmin)).status, 200);
+  assert.equal((await admin.request('/admin/auth/login', 'POST', fixtureAdmin)).status, 200);
   assert.equal((await admin.request(`/admin/games/${optionGameId}`, 'PATCH', { enabled: true })).status, 200);
   return admin;
 }

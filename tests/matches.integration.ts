@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import type { JsonValue, Player, Results, RoomView, Session } from '../src/shared/platform.ts';
 import { client, expectError } from './fixtures/room-client.ts';
-import { fixtureAdmin, fixtureGame, roomFixtureModules, startRoomFixture } from './fixtures/rooms.ts';
+import { fixtureAdmin, fixtureGame, fixturePlayer, roomFixtureModules, seedFixturePlayer, startRoomFixture } from './fixtures/rooms.ts';
 import { digestToken } from '../src/server/security.ts';
 
 const count = { operation: 'count', step: 1 };
@@ -94,19 +94,21 @@ test('migration closes paused and abandoned rooms and keeps recent leases, activ
 test('expiry leaves an active match alone, grants time on return and preserves completed results', { timeout: 25_000 }, async (t) => {
   const fixture = await startRoomFixture();
   t.after(fixture.close);
-  const { admin, visitor } = await setupClients(fixture.origin);
-  const { room } = await waitingRoom(admin, visitor);
-  let frame = await snapshot(admin.action(room, { action: 'start' }));
+  const { owner, visitor } = await setupClients(fixture.origin);
+  await seedFixturePlayer(fixture.pool);
+  assert.equal((await owner.request('/auth/login', 'POST', fixturePlayer)).status, 200);
+  const { room } = await waitingRoom(owner, visitor);
+  let frame = await snapshot(owner.action(room, { action: 'start' }));
   assert.equal(frame.match?.status, 'active');
   const expire = () => fixture.pool.query(`UPDATE rooms SET waiting_idle_deadline_at = now() - interval '1 day' WHERE id = $1`, [room.id]);
   await expire();
   await fixture.restart();
-  assert.equal((await snapshot(admin.room(room))).match?.status, 'active');
+  assert.equal((await snapshot(owner.room(room))).match?.status, 'active');
 
-  frame = await snapshot(admin.action(room, move(frame)));
+  frame = await snapshot(owner.action(room, move(frame)));
   frame = await snapshot(visitor.action(room, move(frame)));
   assert.equal(frame.match?.status, 'finished');
-  assert.equal((await snapshot(exitGame(admin, frame))).status, 'waiting');
+  assert.equal((await snapshot(exitGame(owner, frame))).status, 'waiting');
   assert.equal((await fixture.pool.query(`SELECT waiting_idle_deadline_at > now() + interval '4 minutes' AS fresh
     FROM rooms WHERE id = $1`, [room.id])).rows[0].fresh, true);
   assert.equal((await snapshot(visitor.room(room))).match?.status, 'finished');
@@ -234,7 +236,7 @@ async function setupClients(origin: string) {
   const owner = client(origin);
   const visitor = client(origin);
   const outsider = client(origin);
-  assert.equal((await admin.request('/auth/login', 'POST', fixtureAdmin)).status, 200);
+  assert.equal((await admin.request('/admin/auth/login', 'POST', fixtureAdmin)).status, 200);
   assert.equal((await admin.request(`/admin/games/${fixtureGame.id}`, 'PATCH', { enabled: true })).status, 200);
   const ownerPlayer = await owner.guest();
   const visitorPlayer = await visitor.guest();

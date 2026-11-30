@@ -5,6 +5,7 @@ import rateLimit from '@fastify/rate-limit';
 import staticFiles from '@fastify/static';
 import Fastify from 'fastify';
 import type { Pool } from 'pg';
+import { createAdminAuth } from './admin-auth.ts';
 import { authRoutes, createAuth } from './auth.ts';
 import type { Config } from './config.ts';
 import { databaseReady } from './database.ts';
@@ -73,11 +74,13 @@ export async function createApp({
     return reply.code(ready ? 200 : 503).send({ status: ready ? 'ok' : 'unavailable' });
   });
   const auth = createAuth(pool, config);
+  const adminAuth = createAdminAuth(pool, config);
   const sendMail = createMailer(pool, config.encryptionKey, deliverMail);
   authRoutes(app, pool, config, auth, sendMail);
   profileRoutes(app, pool, auth);
-  settingsRoutes(app, pool, config, auth, sendMail);
-  gameRoutes(app, catalog, auth);
+  adminAuth.routes(app);
+  settingsRoutes(app, pool, config, adminAuth, sendMail);
+  gameRoutes(app, catalog, adminAuth);
   roomRoutes(app, pool, auth, catalog);
 
   if (config.production) {
@@ -91,7 +94,7 @@ export async function createApp({
     const pages = ['/', '/:gameId/lobby', '/:gameId/lobby/invite', '/:gameId/room/:number',
       '/:gameId/room/:number/:code', '/:gameId/game/:number', '/rooms/:id', '/invite', '/invite/resume', '/account',
       '/matches', '/matches/', '/my-matches', '/my-matches/', '/results',
-      '/login', '/register', '/forgot', '/verify', '/reset', '/results/:playerId', '/console'];
+      '/login', '/register', '/forgot', '/verify', '/reset', '/results/:playerId', '/console', '/console/', '/console/login', '/console/login/'];
     for (const path of pages) {
       app.get<{ Params: { gameId?: string; code?: string } }>(path, async (request, reply) => {
         if (request.params.gameId === 'api' || request.params.gameId === 'assets') return reply.callNotFound();

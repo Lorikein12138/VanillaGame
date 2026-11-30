@@ -214,7 +214,7 @@ jobs:
           host="$COOKIE_JAR.host"
           touch "$admin" "$host"
           request "$host" /health | jq -e '.status == "ok"' > /dev/null
-          for page in / /risk-300/lobby /risk-300/room/ABCD1234EFGH5678 /risk-300/room/ABCD1234EFGH5678/Z9Y8X7 /risk-300/game/ABCD1234EFGH5678 /matches /my-matches /results /account /console /login; do
+          for page in / /risk-300/lobby /risk-300/room/ABCD1234EFGH5678 /risk-300/room/ABCD1234EFGH5678/Z9Y8X7 /risk-300/game/ABCD1234EFGH5678 /matches /my-matches /results /account /console /console/login /login; do
             curl --fail-with-body --silent --show-error "$PUBLIC_URL$page" | grep -q 'VanillaGame'
           done
           for missing in /api/lobby /api/room/example /assets/unknown.js; do
@@ -222,8 +222,9 @@ jobs:
           done
           request "$host" /games | jq -e '.games == []' > /dev/null
           request "$host" /rooms | jq -e '.rooms == []' > /dev/null
-          request "$admin" /auth/login -d "$(jq -cn --arg email "$ADMIN_EMAIL" --arg password "$ADMIN_PASSWORD" '{email:$email,password:$password}')" \
-            | jq -e '.player.role == "admin"' > /dev/null
+          request "$admin" /admin/auth/login -d "$(jq -cn --arg email "$ADMIN_EMAIL" --arg password "$ADMIN_PASSWORD" '{email:$email,password:$password}')" \
+            | jq -e --arg email "$ADMIN_EMAIL" '.admin.email == $email and (.admin.id | type == "string")' > /dev/null
+          request "$admin" /session | jq -e '.player == null' > /dev/null
           request "$admin" /admin/games | jq -e '.games | any(.id == "risk-300" and .enabled == false)' > /dev/null
           request "$admin" /admin/games/risk-300 -X PATCH -d '{"enabled":true}' \
             | jq -e '.games | any(.id == "risk-300" and .enabled)' > /dev/null
@@ -240,6 +241,7 @@ jobs:
           docker compose up -d --wait --wait-timeout 60
           after="$(request "$host" /session)"
           test "$before" = "$after"
+          request "$admin" /admin/session | jq -e --arg email "$ADMIN_EMAIL" '.admin.email == $email' > /dev/null
           request "$host" "/rooms/$id" | jq -e --arg match "$match" '.match.id == $match' > /dev/null
 
       - name: 清理 CI 服务

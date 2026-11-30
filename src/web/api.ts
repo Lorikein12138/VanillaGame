@@ -29,7 +29,7 @@ export async function api<T>(path: string, method = 'GET', body?: object, signal
   return response.json();
 }
 
-export function useQuery<T>(path: string) {
+export function useQuery<T>(path: string, requestData = api<T>) {
   const [state, setState] = useState<{ data?: T; error?: string; loading: boolean }>({ loading: true });
   const [request, setRequest] = useState(0);
   const reload = useCallback(() => {
@@ -38,12 +38,12 @@ export function useQuery<T>(path: string) {
   }, []);
   useEffect(() => {
     let active = true;
-    api<T>(path).then(
+    requestData(path).then(
       (data) => { if (active) setState({ data, loading: false }); },
       (error: unknown) => { if (active) setState({ error: errorText(error), loading: false }); },
     );
     return () => { active = false; };
-  }, [path, request]);
+  }, [path, request, requestData]);
   return { ...state, reload };
 }
 

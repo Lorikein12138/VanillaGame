@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { hashPassword } from '../../src/server/security.ts';
 import type { Session } from '../../src/shared/platform.ts';
-import { fixtureAdmin, fixtureGame, startRoomFixture } from '../fixtures/rooms.ts';
+import { fixtureAdmin, fixtureGame, fixturePlayer, fixturePlayerName, seedFixturePlayer, startRoomFixture } from '../fixtures/rooms.ts';
 
 let fixture: Awaited<ReturnType<typeof startRoomFixture>>;
 
@@ -21,7 +21,7 @@ async function expectWithinViewport(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()!.width);
 }
 
-async function signIn(page: Page, login = fixtureAdmin) {
+async function signIn(page: Page, login = fixturePlayer) {
   await page.getByRole('textbox', { name: '邮箱' }).fill(login.email);
   await page.getByLabel('密码', { exact: true }).fill(login.password);
   await page.getByRole('button', { name: '登录', exact: true }).click();
@@ -39,9 +39,12 @@ async function enterGuest(page: Page) {
 }
 
 async function goAdmin(page: Page) {
-  await page.goto(`${fixture.origin}/login`);
-  await signIn(page);
-  await page.getByRole('link', { name: '管理后台' }).click();
+  await page.goto(`${fixture.origin}/console`);
+  await expect(page).toHaveURL(`${fixture.origin}/console/login`);
+  await page.getByRole('textbox', { name: '邮箱' }).fill(fixtureAdmin.email);
+  await page.getByLabel('密码', { exact: true }).fill(fixtureAdmin.password);
+  await page.getByRole('button', { name: '登录后台' }).click();
+  await expect(page).toHaveURL(`${fixture.origin}/console`);
 }
 
 async function seedWaitingRooms(principalId: string, name: string, first: number, last: number) {
@@ -160,6 +163,7 @@ test('private invite excludes public matching and survives guest-to-account logi
   const otherDevice = await browser.newPage(device);
   const roomName = 'LongPrivateRoomName'.repeat(2).slice(0, 32);
   try {
+    await seedFixturePlayer(fixture.pool);
     await goAdmin(friend);
     await friend.getByRole('button', { name: '启用', exact: true }).click();
     await expect(friend.getByText('已启用', { exact: true })).toBeVisible();
@@ -204,8 +208,8 @@ test('private invite excludes public matching and survives guest-to-account logi
     await expect(friend.getByRole('textbox', { name: '邀请码或邀请链接' })).toHaveValue(new URL(invite).pathname.split('/').at(-1)!);
     await friend.getByRole('button', { name: '接受邀请', exact: true }).click();
     await expect(friend).toHaveURL(/\/room\/[A-Z0-9]{16}$/);
-    await expect(friend.getByText('管理员（你）')).toBeVisible();
-    await expect(page.getByText('管理员', { exact: true })).toBeVisible();
+    await expect(friend.getByText(`${fixturePlayerName}（你）`)).toBeVisible();
+    await expect(page.getByText(fixturePlayerName, { exact: true })).toBeVisible();
     await expectWithinViewport(friend);
 
     await page.getByRole('link', { name: '对局', exact: true }).click();
@@ -237,7 +241,7 @@ test('private invite excludes public matching and survives guest-to-account logi
     const accountRoom = otherDevice.getByRole('region', { name: '我的房间' }).getByRole('link', { name: '打开房间' });
     await accountRoom.click();
     await expect(otherDevice).toHaveURL(roomUrl);
-    await expect(otherDevice.getByText('管理员（你）')).toBeVisible();
+    await expect(otherDevice.getByText(`${fixturePlayerName}（你）`)).toBeVisible();
   } finally {
     await otherDevice.close();
     await friend.close();
@@ -248,6 +252,7 @@ test('switches accounts on an active room link and automatically returns to the 
   const friend = await browser.newPage({ viewport: page.viewportSize()!, isMobile, hasTouch: isMobile });
   const origin = fixture.origin;
   try {
+    await seedFixturePlayer(fixture.pool);
     await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [fixtureGame.id]);
     const other = await seedOtherAccount();
     await page.goto(`${origin}/${fixtureGame.id}/lobby`);
@@ -311,6 +316,9 @@ test('restores a room stream after a failed handshake and stops on disable', asy
     await expect(page.getByText('连接中断，正在重连…')).toBeVisible();
     expect(connections).toHaveLength(1);
 
+    await seedFixturePlayer(fixture.pool);
+    const login = await admin.request.post(`${fixture.origin}/api/auth/login`, { headers: { origin: fixture.origin }, data: fixturePlayer });
+    expect(login.ok()).toBe(true);
     const roomId = new URL(connections[0]).pathname.split('/')[3];
     const joined = await admin.request.post(`${fixture.origin}/api/rooms/${roomId}/join`, {
       headers: { origin: fixture.origin },
@@ -318,7 +326,7 @@ test('restores a room stream after a failed handshake and stops on disable', asy
     });
     expect(joined.ok()).toBe(true);
     await page.clock.fastForward(1000);
-    await expect(page.getByText('管理员', { exact: true })).toBeVisible();
+    await expect(page.getByText(fixturePlayerName, { exact: true })).toBeVisible();
     expect(connections).toEqual([connections[0], connections[0]]);
 
     await admin.getByRole('button', { name: '停用', exact: true }).click();
@@ -382,8 +390,9 @@ for (const change of ['logout', 'switch account'] as const) {
       VALUES ($1, 'account', '另一位玩家', $2, $3, now())`, [otherId, otherLogin.email, await hashPassword(otherLogin.password)]);
     await seedWaitingRooms(otherId, '新身份私密房', 1, 1);
 
+    await seedFixturePlayer(fixture.pool);
     const login = await page.request.post(`${fixture.origin}/api/auth/login`, {
-      headers: { origin: fixture.origin }, data: fixtureAdmin,
+      headers: { origin: fixture.origin }, data: fixturePlayer,
     });
     expect(login.ok()).toBe(true);
     const original = await login.json() as Session;

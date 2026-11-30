@@ -9,7 +9,7 @@ import { roomInviteDigest } from '../src/server/room-invites.ts';
 import { createRoomService } from '../src/server/rooms.ts';
 import { digestToken, newToken } from '../src/server/security.ts';
 import { client, expectError } from './fixtures/room-client.ts';
-import { fixtureAdmin, fixtureGame, olderFixtureGame, roomFixtureModules, startRoomFixture } from './fixtures/rooms.ts';
+import { fixtureAdmin, fixtureGame, fixturePlayer, olderFixtureGame, roomFixtureModules, seedFixturePlayer, startRoomFixture } from './fixtures/rooms.ts';
 
 test('waiting room expiry hides all entry points, preserves reconnects and clears abandoned seats', { timeout: 25_000 }, async (t) => {
   const fixture = await startRoomFixture();
@@ -21,7 +21,7 @@ test('waiting room expiry hides all entry points, preserves reconnects and clear
   const visitor = client(origin);
   const ownerPlayer = await owner.guest();
   await visitor.guest();
-  assert.equal((await admin.request('/auth/login', 'POST', fixtureAdmin)).status, 200);
+  assert.equal((await admin.request('/admin/auth/login', 'POST', fixtureAdmin)).status, 200);
   assert.equal((await admin.request(`/admin/games/${fixtureGame.id}`, 'PATCH', { enabled: true })).status, 200);
   const service = createRoomService(pool, await createGameCatalog(pool, roomFixtureModules));
   const create = async (name: string, visibility: 'public' | 'private' = 'public') => {
@@ -122,6 +122,7 @@ test('room lifecycle and stream against real PostgreSQL and HTTP', { timeout: 25
   const visitor = client(origin);
   const outside = client(origin);
   const challenger = client(origin);
+  const account = client(origin);
   const ownerPlayer = await owner.guest();
   const visitorPlayer = await visitor.guest();
   await outside.guest();
@@ -140,9 +141,9 @@ test('room lifecycle and stream against real PostgreSQL and HTTP', { timeout: 25
   const perms = (guestCanCreate: boolean, guestCanJoin: boolean) =>
     admin.request('/admin/settings', 'PATCH', { guestCanCreate, guestCanJoin });
 
-  assert.equal((await admin.request('/auth/login', 'POST', fixtureAdmin)).status, 200);
+  assert.equal((await admin.request('/admin/auth/login', 'POST', fixtureAdmin)).status, 200);
   assert.deepEqual(await (await gameDirectory()).json(), { games: [] });
-  await expectError(outside.request('/admin/games'), 403, 'ADMIN_REQUIRED');
+  await expectError(outside.request('/admin/games'), 401, 'ADMIN_SESSION_REQUIRED');
   await expectError(create('public', 2, '停用时拒绝'), 409, 'GAME_DISABLED');
   await expectError(admin.request('/admin/games/unknown', 'PATCH', { enabled: true }), 404, 'GAME_NOT_FOUND');
   assert.equal((await toggle(true)).status, 200);
@@ -151,13 +152,15 @@ test('room lifecycle and stream against real PostgreSQL and HTTP', { timeout: 25
   assert.equal((await perms(false, true)).status, 200);
   await expectError(create('public', 2, '禁止游客建房'), 403, 'GUEST_CREATE_DISABLED');
   await expectError(match(visitor), 404, 'NO_MATCH');
-  const adminRoom = await (await admin.request('/rooms', 'POST', {
-    gameId: fixtureGame.id, visibility: 'public', name: '管理员房间', capacity: 2,
+  await seedFixturePlayer(pool);
+  assert.equal((await account.request('/auth/login', 'POST', fixturePlayer)).status, 200);
+  const accountRoom = await (await account.request('/rooms', 'POST', {
+    gameId: fixtureGame.id, visibility: 'public', name: '账号房间', capacity: 2,
   })).json() as RoomView;
   assert.equal((await match(visitor)).status, 200, 'guest joining is independent of guest creating');
-  assert.equal((await action(admin, adminRoom, { action: 'leave' })).status, 200);
-  assert.equal((await visitor.request(`/rooms/${adminRoom.id}`).then((response) => response.json())).hostId, visitorPlayer.id);
-  assert.equal((await action(visitor, adminRoom, { action: 'leave' })).status, 200);
+  assert.equal((await action(account, accountRoom, { action: 'leave' })).status, 200);
+  assert.equal((await visitor.request(`/rooms/${accountRoom.id}`).then((response) => response.json())).hostId, visitorPlayer.id);
+  assert.equal((await action(visitor, accountRoom, { action: 'leave' })).status, 200);
 
   assert.equal((await perms(true, false)).status, 200);
   const privateRoom = await (await create('private', 4, '私密房')).json() as RoomView;
@@ -201,7 +204,7 @@ test('room lifecycle and stream against real PostgreSQL and HTTP', { timeout: 25
   assert.equal((await action(visitor, privateRoom, { action: 'remove', playerId: ownerPlayer.id })).status, 200);
   await expectError(owner.request(`/rooms/${privateRoom.id}`), 404, 'ROOM_NOT_FOUND');
   assert.equal((await action(visitor, privateRoom, { action: 'leave' })).status, 200);
-  await expectError(invite(admin, privateRoom, activeCode), 404, 'INVALID_INVITE');
+  await expectError(invite(account, privateRoom, activeCode), 404, 'INVALID_INVITE');
 
   assert.equal((await perms(true, true)).status, 200);
   const room = await (await create('public', 2, '最后一座')).json() as RoomView;
@@ -289,9 +292,8 @@ test('the private room list follows seats, exact game availability and stable ke
     assert.equal((await admin.request(`/admin/games/${fixtureGame.id}`, 'PATCH', { enabled })).status, 200);
 
   await expectError(stranger.request('/me/rooms'), 401, 'SESSION_REQUIRED');
-  const adminLogin = await admin.request('/auth/login', 'POST', fixtureAdmin);
+  const adminLogin = await admin.request('/admin/auth/login', 'POST', fixtureAdmin);
   assert.equal(adminLogin.status, 200);
-  const { player: adminPlayer } = await adminLogin.json();
   const ownerPlayer = await owner.guest();
   const visitorPlayer = await visitor.guest();
   const strangerPlayer = await stranger.guest();
@@ -303,7 +305,7 @@ test('the private room list follows seats, exact game availability and stable ke
   assert.deepEqual(await list(visitor), { viewerId: visitorPlayer.id, rooms: [entry(privateRoom)], nextCursor: null });
   assert.deepEqual((await list(owner)).rooms.sort((a, b) => a.roomId.localeCompare(b.roomId)),
     [entry(privateRoom), entry(publicRoom)].sort((a, b) => a.roomId.localeCompare(b.roomId)));
-  assert.deepEqual(await list(admin), { viewerId: adminPlayer.id, rooms: [], nextCursor: null });
+  await expectError(admin.request('/me/rooms'), 401, 'SESSION_REQUIRED');
   assert.deepEqual(await list(stranger), { viewerId: strangerPlayer.id, rooms: [], nextCursor: null });
   assert.deepEqual((await (await stranger.request('/rooms')).json()).rooms.map((room: { id: string }) => room.id), [publicRoom.id]);
   assert.equal((await owner.room(publicRoom)).status, 200);

@@ -26,7 +26,7 @@ docker compose up -d --build --wait
 
 打开 [主页](http://localhost:3000)。检查 [应用和数据库健康状态](http://localhost:3000/api/health) 与 [游戏目录](http://localhost:3000/api/games)。应用和 PostgreSQL 分别绑定本机端口 `3000` 和 `54329`。`docker compose down` 停止服务并保留数据库卷。
 
-需要管理后台时，复制 `.env.example` 到 `.env`，填写 `ADMIN_EMAIL` 和至少 12 个字符的 `ADMIN_PASSWORD`，再启动服务。应用首次引导时建立一个已验证的管理员账号。已有管理员后，修改这两个变量不会重设管理员密码。登录后从「账户」进入「管理后台」。
+需要管理后台时，复制 `.env.example` 到 `.env`，填写 `ADMIN_EMAIL` 和至少 12 个字符的 `ADMIN_PASSWORD`，再启动服务。应用首次引导时建立管理员账号。已有管理员后，修改这两个变量不会重设管理员密码。打开 [管理后台](http://localhost:3000/console)，在 `/console/login` 使用后台账号登录。玩家登录入口为 `/login`。后台与玩家分别保留各自的账号、密码和会话，同一邮箱可用于两边。升级旧版本后，管理员用原密码重新登录后台。
 
 ## 部署与邮件
 

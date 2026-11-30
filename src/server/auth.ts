@@ -5,18 +5,17 @@ import { z } from 'zod';
 import type { Player, Session } from '../shared/platform.ts';
 import type { Config } from './config.ts';
 import { transaction } from './database.ts';
-import { displayName, emailAddress, empty, HttpError, parse, password, token } from './schemas.ts';
-import { checkPassword, digestToken, hashPassword, newToken } from './security.ts';
+import { credentials, displayName, emailAddress, empty, HttpError, invalidCredentials, parse, password, token } from './schemas.ts';
+import { checkPassword, digestToken, dummyPasswordHash, hashPassword, newToken } from './security.ts';
+import { sessionCookie } from './session-cookie.ts';
 import type { Mailer } from './settings.ts';
 
 const hour = 60 * 60;
 const day = 24 * hour;
-const dummyPasswordHash = `s1:${Buffer.alloc(16).toString('base64url')}:${Buffer.alloc(64).toString('base64url')}`;
 
 interface PrincipalRow {
   id: string;
   kind: Player['kind'];
-  role: Player['role'];
   display_name: string;
   email: string | null;
   password_hash: string | null;
@@ -34,7 +33,6 @@ function playerView(row: PrincipalRow): Player {
   return {
     id: row.id,
     kind: row.kind,
-    role: row.role,
     displayName: row.display_name,
     email: row.email,
     resultsPublic: row.results_public,
@@ -53,28 +51,8 @@ async function issueSession(client: PoolClient, player: Player) {
   return { token, maxAge, player };
 }
 
-export async function bootstrapAdmin(pool: Pool, admin: Config['admin']) {
-  if (!admin) return;
-  await transaction(pool, async (client) => {
-    await client.query('SELECT id FROM settings WHERE id = 1 FOR UPDATE');
-    const existing = await client.query('SELECT id FROM principals WHERE role = $1', ['admin']);
-    if (existing.rowCount) return;
-    const reserved = await client.query('SELECT id FROM principals WHERE email = $1', [admin.email]);
-    if (reserved.rowCount) throw new Error('初始管理员邮箱已被占用，请使用其他邮箱。');
-    await client.query(`INSERT INTO principals (id, kind, role, display_name, email, password_hash, verified_at, results_public)
-      VALUES ($1, 'account', 'admin', '管理员', $2, $3, now(), false)`,
-    [randomUUID(), admin.email, await hashPassword(admin.password)]);
-  });
-}
-
 export function createAuth(pool: Pool, config: Config) {
-  const cookieName = config.secureCookie ? '__Host-vanillagame' : 'vanillagame';
-  const cookie = { path: '/', httpOnly: true, sameSite: 'lax' as const, secure: config.secureCookie };
-
-  function sessionDigest(request: FastifyRequest) {
-    const checked = token.safeParse(request.cookies[cookieName]);
-    return checked.success ? digestToken(checked.data) : null;
-  }
+  const { cookieName, cookie, sessionDigest } = sessionCookie('vanillagame', config.secureCookie);
 
   async function identify(request: FastifyRequest) {
     const digest = sessionDigest(request);
@@ -91,12 +69,6 @@ export function createAuth(pool: Pool, config: Config) {
     return player;
   }
 
-  async function requireAdmin(request: FastifyRequest) {
-    const player = await requirePlayer(request);
-    if (player.role !== 'admin') throw new HttpError(403, 'ADMIN_REQUIRED', '此功能需要管理员权限。');
-    return player;
-  }
-
   function respondWithSession(reply: FastifyReply, session: Awaited<ReturnType<typeof issueSession>>): Session {
     reply.setCookie(cookieName, session.token, { ...cookie, maxAge: session.maxAge });
     return { player: session.player };
@@ -108,12 +80,11 @@ export function createAuth(pool: Pool, config: Config) {
     reply.clearCookie(cookieName, cookie);
   }
 
-  return { identify, requirePlayer, requireAdmin, sessionDigest, respondWithSession, clearSession };
+  return { identify, requirePlayer, sessionDigest, respondWithSession, clearSession };
 }
 
 export type Auth = ReturnType<typeof createAuth>;
 
-const credentials = z.strictObject({ email: emailAddress, password });
 const verification = z.strictObject({ token, password });
 const accountAlreadyExists = () => new HttpError(409, 'ACCOUNT_EXISTS', '此邮箱已有账号，请登录或找回密码。');
 const inactiveLink = () => new HttpError(400, 'INVALID_LINK', '此链接已失效，请重新申请。');
@@ -222,12 +193,11 @@ export function authRoutes(app: FastifyInstance, pool: Pool, config: Config, aut
     const input = parse(credentials, request.body);
     const { rows: [row] } = await pool.query<PrincipalRow>('SELECT * FROM principals WHERE email = $1', [input.email]);
     const valid = await checkPassword(input.password, row?.password_hash || dummyPasswordHash);
-    const badLogin = () => new HttpError(401, 'INVALID_CREDENTIALS', '邮箱或密码不正确。');
-    if (!valid || !row) throw badLogin();
+    if (!valid || !row) throw invalidCredentials();
 
     const session = await transaction(pool, async (client) => {
       const { rows: [current] } = await client.query<PrincipalRow>('SELECT * FROM principals WHERE id = $1 FOR UPDATE', [row.id]);
-      if (current?.password_hash !== row.password_hash) throw badLogin();
+      if (current?.password_hash !== row.password_hash) throw invalidCredentials();
       const oldDigest = auth.sessionDigest(request);
       if (oldDigest) await client.query('DELETE FROM sessions WHERE token_digest = $1', [oldDigest]);
       return issueSession(client, playerView(current));

@@ -1,5 +1,5 @@
 import { createApp } from './app.ts';
-import { bootstrapAdmin } from './auth.ts';
+import { bootstrapAdmin } from './admin-auth.ts';
 import { readConfig } from './config.ts';
 import { connect, migrate, waitForDatabase } from './database.ts';
 

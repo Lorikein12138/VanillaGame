@@ -1,12 +1,60 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { riskDecisionSeconds, riskGoal, riskSpecials } from '../shared/risk-300.ts';
+import { riskDecisionSeconds, riskGame, riskGoal, riskSpecials } from '../shared/risk-300.ts';
 import type { RiskCard, RiskSeat, RiskTable } from '../shared/risk-300.ts';
-import type { MatchDecision } from '../shared/platform.ts';
+import type { GameNotice, MatchDecision, RoomView } from '../shared/platform.ts';
 import type { GamePanelProps } from './matches.tsx';
+import { useNoticeSource } from './notices.tsx';
 import cardBack from './assets/risk-300/back.webp';
 import './risk-300.css';
 
 const illustrations = import.meta.glob<string>('./assets/risk-300/*.webp', { eager: true, import: 'default' });
+
+function noticeText({ kind, value }: GameNotice) {
+  switch (kind) {
+    case 'shield': return '抽到保护卡。';
+    case 'shield-repeat': return '抽到重复的保护卡，已弃置。';
+    case 'special':
+      return value === 'bomb' || value === 'freeze' || value === 'settle' ? `抽到${riskSpecials[value]}卡。` : undefined;
+    case 'bombed': return '你被炸弹清空了手牌。';
+    case 'frozen': return '你被冰冻，将跳过下次自由行动。';
+  }
+  if (typeof value !== 'number') return undefined;
+  switch (kind) {
+    case 'draw': return `抽到 ${value} 点。`;
+    case 'protected': return `撞到重复的 ${value} 点，已消耗一张保护卡。`;
+    case 'busted': return `撞到重复的 ${value} 点，你在本轮出局。`;
+    case 'settled': return `你结算了 ${value} 分。`;
+    case 'timed-settlement': return `行动超时，已为你结算 ${value} 分。`;
+    case 'deck-settlement': return `牌堆已空，已为你结算 ${value} 分。`;
+    case 'forced-settlement': return `你被强制结算，获得 ${value} 分。`;
+  }
+}
+
+export function useRiskNotices(room: RoomView | undefined) {
+  const push = useNoticeSource();
+  const seenWaiting = useRef(false);
+  const consumed = useRef<{ key: string; through: number }>(undefined);
+  useEffect(() => {
+    if (room?.game.id !== riskGame.id) return;
+    if (room.status === 'waiting') seenWaiting.current = true;
+    const match = room.match;
+    if (!match) return;
+    const history = match.view.notices ?? [];
+    const key = `vanillagame:notice:${match.id}:${room.viewerId}`;
+    const newest = history.at(-1)?.id ?? 0;
+    if (consumed.current?.key !== key) {
+      let remembered = 0;
+      try { remembered = Number(sessionStorage.getItem(key)) || 0; } catch { /* Keep the in-memory cursor. */ }
+      consumed.current = { key, through: Math.max(remembered, seenWaiting.current ? 0 : newest) };
+    }
+    const fresh = history.filter(({ id }) => id > consumed.current!.through);
+    consumed.current.through = Math.max(consumed.current.through, newest);
+    try { sessionStorage.setItem(key, String(consumed.current.through)); } catch { /* Keep the in-memory cursor. */ }
+    const messages = fresh.map(noticeText).filter(Boolean);
+    // A reconnection may deliver several actions together; keep each strip short.
+    for (let index = 0; index < messages.length; index += 3) push('info', messages.slice(index, index + 3).join('\n'));
+  }, [push, room]);
+}
 
 function RiskCardFace({ value, large = false }: { value: RiskCard; large?: boolean }) {
   const label = typeof value === 'number' ? `${value} 点` : `${riskSpecials[value]}卡`;

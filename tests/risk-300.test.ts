@@ -49,6 +49,8 @@ test('the 94-card deck has the exact distribution and opens in occupied seat ord
   }
   assert.deepEqual(view(state).actions.map(({ id }) => id), ['draw', 'settle']);
   assert.deepEqual((view(state).details as unknown as RiskTable).seats.map(({ numbers }) => numbers), [[3], [4], [6]]);
+  assert.deepEqual(view(state).notices, [{ id: 1, kind: 'draw', value: 3 }]);
+  assert.deepEqual(view(state, 1).notices, [{ id: 2, kind: 'draw', value: 4 }]);
 });
 
 test('protection is consumed by a repeated draw, cannot stack and leaves the old point card intact', () => {
@@ -59,12 +61,16 @@ test('protection is consumed by a repeated draw, cannot stack and leaves the old
   state = apply(state, { type: 'draw' });
   assert.deepEqual(state.players[0].numbers, [6]);
   assert.equal(state.players[0].shield, false);
+  assert.deepEqual(view(state).notices, [{ id: 1, kind: 'protected', value: 6 }]);
+  assert.deepEqual(view(state, 1).notices, []);
   state = apply(state, { type: 'draw' });
   assert.equal(state.players[1].status, 'busted');
   assert.deepEqual(state.players[1].numbers, []);
+  assert.deepEqual(view(state, 1).notices, [{ id: 2, kind: 'busted', value: 6 }]);
   state = apply(state, { type: 'draw' });
   assert.equal(state.players[2].shield, true);
   assert.match(state.event, /重复/);
+  assert.equal(view(state, 2).notices?.at(-1)?.kind, 'shield-repeat');
 });
 
 test('settlement counts only the longest eligible run and one extra maximum for retained protection', () => {
@@ -75,8 +81,12 @@ test('settlement counts only the longest eligible run and one extra maximum for 
     { opened: true, numbers: [1, 2, 3, 6, 7, 8, 9], shield: true }, { opened: true }, { opened: true },
   ]);
   const points = 1 + 2 + 3 + 6 + 7 + 8 + 9 + 9;
-  assert.equal(apply(state, { type: 'settle' }).players[0].score, points + 4);
-  assert.equal(apply(state, { type: 'timeout' }, 'timeout').players[0].score, points);
+  const settled = apply(state, { type: 'settle' });
+  assert.equal(settled.players[0].score, points + 4);
+  assert.deepEqual(view(settled).notices, [{ id: 1, kind: 'settled', value: points + 4 }]);
+  const timedOut = apply(state, { type: 'timeout' }, 'timeout');
+  assert.equal(timedOut.players[0].score, points);
+  assert.deepEqual(view(timedOut).notices, [{ id: 1, kind: 'timed-settlement', value: points }]);
   assert.deepEqual(riskModule.move(state, { type: 'timeout' }, seats[0], context), { ok: false });
 });
 
@@ -88,6 +98,8 @@ test('freeze waits until a free action, bomb leaves its target in play, and forc
   assert.deepEqual(riskModule.move(state, { type: 'target', playerId: seats[0].id }, seats[0], context), { ok: false });
   state = apply(state, { type: 'target', playerId: seats[1].id });
   assert.equal(state.current, 1);
+  assert.deepEqual(view(state).notices, [{ id: 1, kind: 'special', value: 'freeze' }]);
+  assert.equal(view(state, 1).notices?.at(-1)?.kind, 'frozen');
   state = apply(state, { type: 'draw' });
   assert.equal(state.players[1].frozen, true);
   state = apply(state, { type: 'draw' });
@@ -98,11 +110,13 @@ test('freeze waits until a free action, bomb leaves its target in play, and forc
   assert.equal(state.players[1].frozen, false);
   assert.equal(state.players[1].shield, false);
   assert.deepEqual(state.players[1].numbers, []);
+  assert.equal(view(state, 1).notices?.at(-1)?.kind, 'bombed');
   state.players[0].numbers = [4, 5, 6];
   state = apply(state, { type: 'draw' });
   state = apply(state, { type: 'target', playerId: seats[0].id });
   assert.equal(state.players[0].score, 15);
   assert.equal(state.players[0].status, 'banked');
+  assert.deepEqual(view(state).notices?.at(-1), { id: 8, kind: 'forced-settlement', value: 15 });
 });
 
 test('the final card resolves before clockwise banking and the first score reaching 300 ends immediately', () => {
@@ -123,4 +137,6 @@ test('the final card resolves before clockwise banking and the first score reach
   assert.equal(renewed.current, 1);
   assert.equal(renewed.deck.length, 94);
   assert.deepEqual(renewed.players.map(({ score }) => score), [1, 0, 0]);
+  assert.deepEqual(view(renewed).notices, [{ id: 1, kind: 'draw', value: 1 }, { id: 2, kind: 'deck-settlement', value: 1 }]);
+  assert.equal(view(apply(renewed, { type: 'draw' }), 1).notices?.at(-1)?.id, 5);
 });

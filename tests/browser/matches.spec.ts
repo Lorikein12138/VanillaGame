@@ -71,11 +71,11 @@ test('plays from two personalized sessions, retries and keeps guest results with
       await expect(actions(page)).toBeFocused();
       await actions(page).press('Enter');
     }
-    await expect(board(page).getByRole('alert')).toContainText('未能确认操作结果');
+    await expect(page.getByRole('alert')).toContainText('未能确认操作结果');
     await expect(board(friend)).toContainText(/计数 1.*轮到你/);
     await board(page).getByRole('button', { name: '重试操作' }).click();
     await expect(board(page)).toContainText(/计数 1.*等待其他玩家/);
-    await expect(board(page).getByRole('alert')).toHaveCount(0);
+    await expect(page.getByRole('alert')).toHaveCount(0);
     expect(submissions).toEqual([submissions[0], submissions[0]]);
     await friend.reload();
     await expect(board(friend)).toContainText(/计数 1.*轮到你.*密签 2-/);

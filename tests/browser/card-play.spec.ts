@@ -203,10 +203,10 @@ test('supports tap and keyboard, locks pending moves and retries the same comman
   } finally {
     release.resolve();
   }
-  await expect(board(page).getByRole('alert')).toContainText('未能确认操作结果');
+  await expect(page.getByRole('alert')).toContainText('未能确认操作结果');
   await expect(board(friend)).toContainText('已出牌 1 张');
   await board(page).getByRole('button', { name: '重试操作' }).click();
-  await expect(board(page).getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(board(page)).toContainText('已出牌 1 张');
   expect(sent).toEqual([sent[0], sent[0]]);
   expectCommand(sent[0], room.revision, playCard(1, 0));
@@ -267,7 +267,7 @@ test('cancels on a newer revision or pause, and refreshes after a stale submissi
   }, { times: 1 });
   await pickUp(page, input);
   await input.end();
-  await expect(board(page).getByRole('alert')).toContainText('对局有更新');
+  await expect(page.getByRole('alert')).toContainText('对局有更新');
   await expect(board(page)).toContainText('已出牌 0 张 · 整理 2 次');
   expect(refreshes).toHaveLength(1);
   expect(sent).toHaveLength(1);

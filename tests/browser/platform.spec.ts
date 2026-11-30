@@ -87,7 +87,7 @@ test('game directory, collapsible navigation and independent guest pages without
     const longName = '长昵称'.repeat(10);
     await nickname.fill(longName);
     await nickname.press('Enter');
-    await expect(page.getByText('资料已保存。')).toBeVisible();
+    await expect(page.locator('.app-notice')).toHaveText('资料已保存。');
     await expect(page.getByText('暂无对局记录。')).toHaveCount(0);
     await expect(page.getByRole('heading', { name: '我的房间' })).toHaveCount(0);
     await expect(page.getByRole('checkbox')).toHaveCount(0);
@@ -291,12 +291,12 @@ test('admin dropdown supports themed options, keyboard and touch at every width'
   const existingRetention = await retention.inputValue();
   await retention.fill('24');
   await page.getByRole('button', { name: '保存平台设置' }).click();
-  await expect(page.getByText('平台设置已保存。')).toBeVisible();
+  await expect(page.locator('.app-notice')).toHaveText('平台设置已保存。');
   await page.reload();
   await expect(retention).toHaveValue('24');
   await retention.fill(existingRetention);
   await page.getByRole('button', { name: '保存平台设置' }).click();
-  await expect(page.getByText('平台设置已保存。')).toBeVisible();
+  await expect(page.locator('.app-notice')).toHaveText('平台设置已保存。');
   await expect(page.getByRole('button', { name: '发送测试邮件' })).toBeDisabled();
   await expect(page.getByRole('checkbox', { name: '启用 SMTP' })).toHaveCSS('border-radius', '5px');
 

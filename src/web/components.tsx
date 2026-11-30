@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
+import type { FeedbackContent } from './api.ts';
+import { useNoticeSource } from './notices.tsx';
 
 export function focusSection(id: string) {
   const section = document.getElementById(id);
@@ -13,11 +15,15 @@ export function PauseDeadline({ deadline }: { deadline: string }) {
   return <p>保留至 <time dateTime={deadline}>{deadlineFormat.format(new Date(deadline))}</time></p>;
 }
 
-export function Feedback({ error, notice }: { error?: string; notice?: string }) {
-  return <>
-    {error && <p className="feedback feedback-error" role="alert">{error}</p>}
-    {notice && <p className="feedback feedback-success" role="status">{notice}</p>}
-  </>;
+export function Feedback({ error, notice }: { error?: FeedbackContent; notice?: FeedbackContent }) {
+  const push = useNoticeSource();
+  useEffect(() => {
+    if (error) push('error', typeof error === 'string' ? error : error.text);
+  }, [error, push]);
+  useEffect(() => {
+    if (notice) push('success', typeof notice === 'string' ? notice : notice.text);
+  }, [notice, push]);
+  return null;
 }
 
 export function Page({ title, intro, children, backHref = '/', backLabel = '主页', workbench, titleAction }: {

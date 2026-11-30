@@ -10,6 +10,7 @@ import { GameRules } from './game-rules.tsx';
 import { hasGameInformation, MatchPanel, useMatchCommand } from './matches.tsx';
 import { gameCover } from './game-art.ts';
 import { navigate, navigationForCurrentPage } from './navigation.ts';
+import { useRiskNotices } from './risk-300.tsx';
 import { gameUrl, pathSegment, privateInviteUrl, roomUrl } from './routes.ts';
 import { useFocusedGame } from './workbench-mode.ts';
 
@@ -216,10 +217,10 @@ function RoomEnded({ end, backHref }: { end: RoomEnd; backHref: string }) {
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
-  return <dialog className="room-ended" ref={dialog} aria-labelledby="room-ended-title" aria-describedby="room-ended-message"
+  return <dialog className="room-ended" ref={dialog} aria-labelledby="room-ended-title"
     onCancel={(event) => event.preventDefault()}>
     <h2 id="room-ended-title">{end.code === 'GAME_DISABLED' ? '游戏已停用' : '房间连接已结束'}</h2>
-    <p id="room-ended-message">{end.message}</p>
+    <Feedback error={end.message} />
     <a className="primary" href={backHref}>{backHref === '/' ? '返回主页' : '返回大厅'}</a>
   </dialog>;
 }
@@ -430,6 +431,7 @@ interface OptionDraft {
 
 export function RoomPage({ id, player, renderLobby }: { id: string; player: Player; renderLobby: (game: GameSummary) => ReactNode }) {
   const { room, update, end, reconnecting, error, retry } = useRoom(id, player.id);
+  useRiskNotices(room);
   const [roundTarget, setRoundTarget] = useState<HTMLDivElement | null>(null);
   const [scoresTarget, setScoresTarget] = useState<HTMLDivElement | null>(null);
   const task = useTask();
@@ -553,7 +555,7 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
           <p className="description">房间号 {room.number}</p></div>
       </div>}
       <Feedback error={error || task.error} />
-      {error && <button className="soft-button" type="button" onClick={retry}>重新连接</button>}
+      {error && <button className="soft-button room-retry" type="button" onClick={retry}>重新连接</button>}
       {showGameInformation && <div ref={setRoundTarget} />}
         <section className="panel listing room-roster" aria-labelledby="room-seats">
           {!showGameInformation && <header className="section-heading">

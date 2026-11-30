@@ -8,6 +8,13 @@ import type { GameContext, GameSeat } from './game-module.ts';
 const numberCard = z.number().int().min(1).max(12);
 const targetCard = z.enum(['bomb', 'freeze', 'settle']);
 const card = z.union([numberCard, targetCard, z.literal('shield')]);
+const noticeHistoryLimit = 64;
+const noticeState = z.strictObject({
+  id: z.number().int().positive(), recipient: z.string(),
+  kind: z.enum(['draw', 'protected', 'busted', 'shield', 'shield-repeat', 'special', 'bombed', 'frozen',
+    'settled', 'timed-settlement', 'deck-settlement', 'forced-settlement']),
+  value: z.union([z.number().int().nonnegative(), targetCard]).optional(),
+});
 const seatState = z.strictObject({
   numbers: z.array(numberCard), shield: z.boolean(), frozen: z.boolean(), opened: z.boolean(),
   score: z.number().int().nonnegative(), roundPoints: z.number().int().nonnegative(),
@@ -17,6 +24,7 @@ const stateSchema = z.strictObject({
   round: z.number().int().positive(), start: z.number().int().nonnegative(), current: z.number().int().nonnegative(),
   players: z.array(seatState).min(2).max(8), deck: z.array(card), pending: targetCard.nullable(),
   winner: z.number().int().nonnegative().nullable(), lastCard: card.nullable(), event: z.string(),
+  notices: z.array(noticeState).max(noticeHistoryLimit).optional(),
 });
 const moveSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('draw') }), z.strictObject({ type: z.literal('settle') }),
@@ -26,6 +34,8 @@ type State = z.infer<typeof stateSchema>;
 type SeatState = z.infer<typeof seatState>;
 type TargetCard = z.infer<typeof targetCard>;
 type Move = z.infer<typeof moveSchema>;
+type Notice = z.infer<typeof noticeState>;
+type Settlement = 'settled' | 'timed-settlement' | 'deck-settlement' | 'forced-settlement';
 
 const deck: readonly RiskCard[] = [
   ...Array.from({ length: 12 }, (_, index) => Array<number>(index + 1).fill(index + 1)).flat(),
@@ -72,13 +82,21 @@ function availableTargets(state: State, type: TargetCard) {
   });
 }
 
-function bank(state: State, index: number, voluntary: boolean, ring: readonly GameSeat[]) {
+function notify(state: State, recipient: string, kind: Notice['kind'], value?: Notice['value']) {
+  const history = state.notices ?? [];
+  state.notices = [...history.slice(1 - noticeHistoryLimit), {
+    id: (history.at(-1)?.id ?? 0) + 1, recipient, kind, ...(value === undefined ? {} : { value }),
+  }];
+}
+
+function bank(state: State, index: number, reason: Settlement, ring: readonly GameSeat[]) {
   const player = state.players[index];
-  player.roundPoints = basePoints(player) + (voluntary ? longestRiskRun(player.numbers) : 0);
+  player.roundPoints = basePoints(player) + (reason === 'settled' ? longestRiskRun(player.numbers) : 0);
   player.score += player.roundPoints;
   player.status = 'banked';
   player.frozen = false;
   state.event = `${seatText(ring, index)}结算 ${player.roundPoints} 分。`;
+  notify(state, ring[index].id, reason, player.roundPoints);
   if (player.score >= riskGoal) state.winner = index;
 }
 
@@ -87,14 +105,17 @@ function next(state: State, ring: readonly GameSeat[], random: () => number) {
   if (!state.deck.length) {
     for (let offset = 0; offset < size && state.winner === null; offset++) {
       const index = (state.current + offset) % size;
-      if (state.players[index].status === 'active') bank(state, index, false, ring);
+      if (state.players[index].status === 'active') bank(state, index, 'deck-settlement', ring);
     }
   }
   if (state.winner !== null) return state;
   if (state.players.every(({ status }) => status !== 'active')) {
     const scores = state.players.map(({ score }) => score);
     const points = state.players.map(({ roundPoints }, index) => `${seatText(ring, index)} ${roundPoints} 分`).join('，');
-    return makeRound(scores, state.round + 1, (state.start + 1) % size, random, `第 ${state.round} 轮结束。${points}。`);
+    return {
+      ...makeRound(scores, state.round + 1, (state.start + 1) % size, random, `第 ${state.round} 轮结束。${points}。`),
+      notices: state.notices,
+    };
   }
   const opening = firstCircle(state);
   // A frozen seat loses at most one choice, so another circuit always finds a seat.
@@ -119,24 +140,30 @@ function draw(state: State, ring: readonly GameSeat[]) {
   player.opened = true;
   state.lastCard = value;
   const name = seatText(ring, state.current);
+  const recipient = ring[state.current].id;
   if (typeof value === 'number') {
     if (!player.numbers.includes(value)) {
       player.numbers.push(value);
       state.event = `${name}抽到 ${value} 点。`;
+      notify(state, recipient, 'draw', value);
     } else if (player.shield) {
       player.shield = false;
       state.event = `${name}撞点，消耗一张保护卡。`;
+      notify(state, recipient, 'protected', value);
     } else {
       player.numbers = [];
       player.frozen = false;
       player.status = 'busted';
       state.event = `${name}撞到重复的 ${value} 点，本轮出局。`;
+      notify(state, recipient, 'busted', value);
     }
   } else if (value === 'shield') {
     state.event = player.shield ? `${name}弃掉重复的保护卡。` : `${name}获得保护卡。`;
+    notify(state, recipient, player.shield ? 'shield-repeat' : 'shield');
     player.shield = true;
   } else {
     state.event = `${name}抽到${riskSpecials[value]}卡。`;
+    notify(state, recipient, 'special', value);
     if (availableTargets(state, value).length) state.pending = value;
     else state.event += '没有可选目标。';
   }
@@ -148,8 +175,11 @@ function useTarget(state: State, type: TargetCard, index: number, ring: readonly
   if (type === 'bomb') {
     player.numbers = [];
     player.shield = false;
-  } else if (type === 'freeze') player.frozen = true;
-  else bank(state, index, false, ring);
+    notify(state, ring[index].id, 'bombed');
+  } else if (type === 'freeze') {
+    player.frozen = true;
+    notify(state, ring[index].id, 'frozen');
+  } else bank(state, index, 'forced-settlement', ring);
 }
 
 function chooseAi(table: RiskTable, actions: MatchAction[], actor: GameSeat, random: GameContext['random']): JsonValue {
@@ -204,7 +234,7 @@ export const riskModule = defineGame<State, Move>(riskGame, {
       draw(state, ring);
       if (state.pending) return { ok: true, state };
     } else if ((move.type === 'settle' || move.type === 'timeout') && !firstCircle(state)) {
-      bank(state, state.current, move.type === 'settle', ring);
+      bank(state, state.current, move.type === 'settle' ? 'settled' : 'timed-settlement', ring);
     } else return { ok: false };
     return { ok: true, state: next(state, ring, random) };
   },
@@ -235,6 +265,7 @@ export const riskModule = defineGame<State, Move>(riskGame, {
     return {
       summary: details.winnerId ? `${seatText(ring, state.winner!)}获胜。` : actor.id === actorId ? '轮到你行动。' : `等待${seatText(ring, state.current)}行动。`,
       actions, details: { ...details, seats: details.seats.map((seat) => ({ ...seat })) },
+      notices: state.notices?.filter(({ recipient }) => recipient === actor.id).map(({ id, kind, value }) => ({ id, kind, value })),
     };
   },
   getResult(state, seats) {

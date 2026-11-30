@@ -104,7 +104,7 @@ test('a single visitor opens Risk 300, adds AI and draws an illustrated card', a
     await expect(rules).toBeHidden();
     await expect(rulesButton).toBeFocused();
     const roomHeader = page.getByRole('group', { name: '大厅操作' });
-    await expect(roomHeader.getByRole('link', { name: '使用邀请码' })).toBeVisible();
+    await expect(roomHeader.getByRole('button', { name: '使用邀请码' })).toBeVisible();
     await expect(roomHeader.getByRole('button', { name: '创建房间' })).toBeVisible();
     await expect(roomHeader.getByRole('button', { name: '快速匹配' })).toBeVisible();
     const art = (await page.locator('.lobby-hero').boundingBox())!;

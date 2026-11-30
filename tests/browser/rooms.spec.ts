@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { hashPassword } from '../../src/server/security.ts';
-import type { Session } from '../../src/shared/platform.ts';
+import { digestToken, hashPassword, newToken } from '../../src/server/security.ts';
+import type { RoomView, Session } from '../../src/shared/platform.ts';
 import { fixtureAdmin, fixtureGame, fixturePlayer, fixturePlayerName, seedFixturePlayer, startRoomFixture } from '../fixtures/rooms.ts';
 
 let fixture: Awaited<ReturnType<typeof startRoomFixture>>;
@@ -45,6 +45,16 @@ async function goAdmin(page: Page) {
   await page.getByLabel('密码', { exact: true }).fill(fixtureAdmin.password);
   await page.getByRole('button', { name: '登录后台' }).click();
   await expect(page).toHaveURL(`${fixture.origin}/console`);
+  await page.getByRole('navigation', { name: '后台分区' }).getByRole('link', { name: '游戏模块' }).click();
+  await expect(page).toHaveURL(`${fixture.origin}/console/games`);
+}
+
+async function createRoom(page: Page, name: string, visibility: 'public' | 'private', capacity = 2) {
+  const response = await page.request.post(`${fixture.origin}/api/rooms`, {
+    headers: { origin: fixture.origin }, data: { gameId: fixtureGame.id, name, visibility, capacity },
+  });
+  expect(response.status()).toBe(201);
+  return await response.json() as RoomView;
 }
 
 async function seedWaitingRooms(principalId: string, name: string, first: number, last: number) {
@@ -98,9 +108,8 @@ test('two sessions match, prepare, lock seats and exit on administrator disable'
     await expectWithinViewport(page);
 
     await guest.goto(`${fixture.origin}/${fixtureGame.id}/lobby`);
-    await guest.getByRole('link', { name: '围桌验收' }).click();
+    await guest.getByRole('button', { name: '围桌验收' }).click();
     await expect(guest).toHaveURL(roomPath);
-    await guest.getByRole('button', { name: '加入房间', exact: true }).click();
     const ready = guest.getByRole('button', { name: '准备', exact: true });
     await expect(ready).toHaveCSS('min-height', '44px');
     if (isMobile) await ready.tap();
@@ -167,10 +176,10 @@ test('private invite excludes public matching and survives guest-to-account logi
     await goAdmin(friend);
     await friend.getByRole('button', { name: '启用', exact: true }).click();
     await expect(friend.getByText('已启用', { exact: true })).toBeVisible();
-    const permissions = friend.getByRole('checkbox', { name: '允许游客加入其他玩家的房间' });
-    await permissions.uncheck();
-    await friend.getByRole('button', { name: '保存平台设置' }).click();
-    await expect(friend.locator('.app-notice').filter({ hasText: '平台设置已保存。' })).toHaveCount(1);
+    await friend.getByRole('navigation', { name: '后台分区' }).getByRole('link', { name: '平台设置' }).click();
+    const permissions = friend.getByRole('switch', { name: '允许游客加入其他玩家的房间' });
+    await permissions.click();
+    await expect(permissions).toHaveAttribute('aria-checked', 'false');
     await friend.context().clearCookies();
 
     await page.goto(`${fixture.origin}/${fixtureGame.id}/lobby`);
@@ -200,15 +209,26 @@ test('private invite excludes public matching and survives guest-to-account logi
     await friend.goto(`${fixture.origin}/${fixtureGame.id}/lobby`);
     await expect(friend.getByRole('heading', { name: `${fixtureGame.name} - 游戏大厅` })).toBeVisible();
     await expect(friend.getByText(roomName)).toHaveCount(0);
-    await friend.goto(invite);
-    await friend.getByRole('button', { name: '接受邀请', exact: true }).click();
+    let invitePosts = 0;
+    friend.on('request', (request) => { if (request.url().endsWith('/api/rooms/join-invite') && request.method() === 'POST') invitePosts++; });
+    const inviteWithExtras = `${invite}?source=share#shared`;
+    await friend.goto(inviteWithExtras);
     await expect(friend.getByRole('alert')).toHaveText('当前仅允许登录账号加入其他玩家的房间。');
+    expect(invitePosts).toBe(1);
+    await friend.getByRole('button', { name: '登录账号' }).click();
+    const login = friend.getByRole('dialog', { name: '登录账号' });
+    await expect(login).toBeVisible();
+    await login.getByRole('button', { name: '取消' }).click();
+    await expect(login).toBeHidden();
+    await expect(friend.getByRole('button', { name: '登录账号' })).toBeFocused();
+    await expect(friend.getByRole('alert')).toHaveText('当前仅允许登录账号加入其他玩家的房间。');
+    await expect(friend).toHaveURL(inviteWithExtras);
+    expect(invitePosts).toBe(1);
     await friend.getByRole('button', { name: '登录账号' }).click();
     await signIn(friend);
-    await expect(friend.getByRole('textbox', { name: '邀请码或邀请链接' })).toHaveValue(new URL(invite).pathname.split('/').at(-1)!);
-    await friend.getByRole('button', { name: '接受邀请', exact: true }).click();
-    await expect(friend).toHaveURL(/\/room\/[A-Z0-9]{16}$/);
+    await expect(friend).toHaveURL(roomUrl);
     await expect(friend.getByText(`${fixturePlayerName}（你）`)).toBeVisible();
+    expect(invitePosts).toBe(2);
     await expect(page.getByText(fixturePlayerName, { exact: true })).toBeVisible();
     await expectWithinViewport(friend);
 
@@ -230,13 +250,18 @@ test('private invite excludes public matching and survives guest-to-account logi
     await otherDevice.goto(`${fixture.origin}/login`);
     await signIn(otherDevice, await seedOtherAccount());
     await expect(otherDevice.getByRole('heading', { name: '我的账户' })).toBeVisible();
+    await page.getByRole('button', { name: '生成邀请链接' }).click();
+    await expect(page.getByRole('textbox', { name: '邀请链接' })).not.toHaveValue(invite);
     await otherDevice.goto(invite);
-    await expect(otherDevice.getByRole('textbox', { name: '邀请码或邀请链接' })).toHaveAttribute('readonly', '');
+    await expect(otherDevice.getByRole('alert')).toHaveText('此邀请无效或已失效。');
+    let restorePosts = 0;
+    otherDevice.on('request', (request) => { if (request.url().endsWith('/api/rooms/join-invite') && request.method() === 'POST') restorePosts++; });
     await otherDevice.getByRole('button', { name: '切换账号' }).click();
     await signIn(otherDevice);
-    await expect(otherDevice).toHaveURL(invite);
-    await otherDevice.getByRole('button', { name: '接受邀请', exact: true }).click();
     await expect(otherDevice).toHaveURL(roomUrl);
+    expect(restorePosts).toBe(0);
+    await otherDevice.goBack();
+    await expect(otherDevice).toHaveURL(`${fixture.origin}/account`);
     await otherDevice.getByRole('link', { name: '对局', exact: true }).click();
     const accountRoom = otherDevice.getByRole('region', { name: '我的房间' }).getByRole('link', { name: '打开房间' });
     await accountRoom.click();
@@ -265,7 +290,6 @@ test('switches accounts on an active room link and automatically returns to the 
     await signIn(friend);
     await expect(friend).toHaveURL(`${origin}/account`);
     await friend.goto(waitingLink);
-    await friend.getByRole('button', { name: '加入房间', exact: true }).click();
     await friend.getByRole('button', { name: '准备', exact: true }).click();
     await page.getByRole('button', { name: '开始游戏' }).click();
     await expect(friend.getByRole('button', { name: '退出游戏' })).toBeVisible();
@@ -275,7 +299,7 @@ test('switches accounts on an active room link and automatically returns to the 
     await friend.goto(`${origin}/login`);
     await signIn(friend, other);
     await expect(friend).toHaveURL(`${origin}/account`);
-    await friend.goto(waitingLink);
+    await friend.goto(waitingLink.replace('/room/', '/game/'));
     await expect(friend.getByRole('alert')).toHaveText('没有可访问的房间。');
     await friend.getByRole('button', { name: '切换账号' }).click();
     await signIn(friend);
@@ -283,6 +307,235 @@ test('switches accounts on an active room link and automatically returns to the 
     await expect(friend.getByRole('button', { name: '退出游戏' })).toBeVisible();
   } finally {
     await friend.close();
+  }
+});
+
+test('joins from the lobby button, quick match and the invite dialog without duplicate requests', async ({ page, browser, isMobile }) => {
+  const guest = await browser.newPage({ viewport: page.viewportSize()!, isMobile, hasTouch: isMobile });
+  const lobby = `${fixture.origin}/${fixtureGame.id}/lobby`;
+  try {
+    await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [fixtureGame.id]);
+    await page.goto(lobby);
+    await enterGuest(page);
+    const byButton = await createRoom(page, '按钮入座', 'public');
+    const match = await createRoom(page, '匹配入座', 'public');
+    const invite = await createRoom(page, '短码入座', 'private');
+    const number = 'AB12CD34EF56GH78';
+    const code = 'A7B8C9';
+    await fixture.pool.query('UPDATE rooms SET number = $1, invitation_digest = $2 WHERE id = $3',
+      [number, digestToken(`${invite.id}:${code}`), invite.id]);
+
+    let joins = 0;
+    let matches = 0;
+    guest.on('request', (request) => {
+      if (request.method() !== 'POST') return;
+      if (request.url().endsWith('/join')) joins++;
+      if (request.url().endsWith('/api/match')) matches++;
+    });
+    await guest.goto(lobby);
+    const row = guest.getByRole('listitem').filter({ hasText: byButton.name });
+    await row.getByRole('button', { name: '加入', exact: true }).waitFor();
+    await expect(row.getByRole('button', { name: '加入', exact: true })).toBeEnabled();
+    await row.evaluate((element) => {
+      const buttons = element.querySelectorAll('button');
+      buttons[1].click();
+      buttons[0].click();
+      document.querySelector<HTMLButtonElement>('.lobby-quick-match button')?.click();
+    });
+    await expect(guest).toHaveURL(`${fixture.origin}/${fixtureGame.id}/room/${byButton.number}`);
+    await expect(guest.getByRole('button', { name: '准备', exact: true })).toBeVisible();
+    expect(joins).toBe(1);
+    expect(matches).toBe(0);
+    await guest.goBack();
+    await expect(guest).toHaveURL(lobby);
+    await guest.getByRole('button', { name: '快速匹配' }).click();
+    await expect(guest).toHaveURL(`${fixture.origin}/${fixtureGame.id}/room/${match.number}`);
+    await expect(guest.getByRole('button', { name: '准备', exact: true })).toBeVisible();
+    expect(matches).toBe(1);
+
+    await guest.goto(`${lobby}/invite`);
+    const dialog = guest.getByRole('dialog', { name: '使用邀请码' });
+    const codeField = dialog.getByRole('textbox', { name: '邀请码或邀请链接' });
+    await expect(guest.getByRole('heading', { name: `${fixtureGame.name} - 游戏大厅` })).toBeAttached();
+    await expect(codeField).toBeFocused();
+    await guest.keyboard.press('Escape');
+    const trigger = guest.getByRole('button', { name: '使用邀请码' });
+    await expect(trigger).toBeFocused();
+    await expect(guest).toHaveURL(lobby);
+    await trigger.press('Enter');
+    await codeField.pressSequentially(code);
+    await dialog.getByRole('button', { name: '加入房间' }).click();
+    await expect(guest.getByRole('alert')).toHaveText('请输入 16 位房间号。');
+    await dialog.getByRole('textbox', { name: '房间号' }).pressSequentially(number);
+    await codeField.press('Enter');
+    await expect(guest).toHaveURL(`${fixture.origin}/${fixtureGame.id}/room/${number}`);
+    await expect(guest.getByRole('heading', { name: invite.name })).toBeVisible();
+    await expectWithinViewport(guest);
+  } finally {
+    await guest.close();
+  }
+});
+
+test('joins a pasted link or a legacy fragment and ignores active game URLs without a seat', async ({ page, browser, isMobile }) => {
+  const guest = await browser.newPage({ viewport: page.viewportSize()!, isMobile, hasTouch: isMobile });
+  const lobby = `${fixture.origin}/${fixtureGame.id}/lobby`;
+  try {
+    await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [fixtureGame.id]);
+    await page.goto(lobby);
+    await enterGuest(page);
+    const pasted = await createRoom(page, '粘贴邀请入座', 'private');
+    const legacy = await createRoom(page, '旧邀请入座', 'private');
+    const publicRoom = await createRoom(page, '旧对局不开放新座', 'public');
+    const legacyCode = newToken();
+    const shortCode = 'V5A1B2';
+    await fixture.pool.query('UPDATE rooms SET invitation_digest = $1 WHERE id = $2', [digestToken(legacyCode), legacy.id]);
+    await fixture.pool.query('UPDATE rooms SET invitation_digest = $1 WHERE id = $2', [digestToken(`${pasted.id}:${shortCode}`), pasted.id]);
+    const pastedRoomUrl = `${fixture.origin}/${fixtureGame.id}/room/${pasted.number}`;
+
+    await guest.goto(lobby);
+    await guest.getByRole('button', { name: '使用邀请码' }).click();
+    const dialog = guest.getByRole('dialog', { name: '使用邀请码' });
+    await dialog.getByRole('textbox', { name: '邀请码或邀请链接' }).fill(`${pastedRoomUrl}/${shortCode}`);
+    await dialog.getByRole('button', { name: '加入房间' }).click();
+    await expect(guest).toHaveURL(pastedRoomUrl);
+    await expect(guest.getByRole('heading', { name: pasted.name })).toBeVisible();
+
+    await guest.goto(`${fixture.origin}/?view=invite#code=${legacyCode}`);
+    await expect(guest).toHaveURL(`${fixture.origin}/${fixtureGame.id}/room/${legacy.number}`);
+    await expect(guest.getByRole('heading', { name: legacy.name })).toBeVisible();
+
+    const joins: string[] = [];
+    guest.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/join')) joins.push(request.url());
+    });
+    await guest.goto(`${fixture.origin}/${fixtureGame.id}/room/${publicRoom.number}/${shortCode}`);
+    await expect(guest.getByRole('alert')).toHaveText('此邀请无效或已失效。');
+    await guest.goto(`${fixture.origin}/${fixtureGame.id}/game/${publicRoom.number}`);
+    await expect(guest.getByRole('alert')).toHaveText('没有可访问的房间。');
+    await expect(guest.getByRole('button', { name: '登录账号' })).toBeVisible();
+    expect(joins).toEqual([]);
+  } finally {
+    await guest.close();
+  }
+});
+
+test('drops legacy invite login continuation after going back to the lobby', async ({ page, browser, isMobile }) => {
+  const guest = await browser.newPage({ viewport: page.viewportSize()!, isMobile, hasTouch: isMobile });
+  const lobby = `${fixture.origin}/${fixtureGame.id}/lobby`;
+  try {
+    await seedFixturePlayer(fixture.pool);
+    await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [fixtureGame.id]);
+    await fixture.pool.query('UPDATE settings SET guest_can_join = false WHERE id = 1');
+    await page.goto(lobby);
+    await enterGuest(page);
+    const room = await createRoom(page, '离开后不续办', 'private');
+    const code = 'A1B2C3';
+    await fixture.pool.query('UPDATE rooms SET invitation_digest = $1 WHERE id = $2', [digestToken(`${room.id}:${code}`), room.id]);
+
+    let invitePosts = 0;
+    guest.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/api/rooms/join-invite')) invitePosts++;
+    });
+    await guest.goto(lobby);
+    await enterGuest(guest);
+    await guest.evaluate((url) => {
+      const link = document.createElement('a');
+      link.href = url;
+      document.querySelector('main')?.append(link);
+      link.click();
+      link.remove();
+    }, `${lobby}/invite`);
+
+    const invite = guest.getByRole('dialog', { name: '使用邀请码' });
+    await invite.getByRole('textbox', { name: '邀请码或邀请链接' }).fill(code);
+    await invite.getByRole('textbox', { name: '房间号' }).fill(room.number);
+    await invite.getByRole('button', { name: '加入房间' }).click();
+    await expect(invite.getByRole('alert')).toHaveText('当前仅允许登录账号加入其他玩家的房间。');
+    await invite.getByRole('button', { name: '登录账号' }).click();
+    const login = guest.getByRole('dialog', { name: '登录账号' });
+
+    let releaseLogin!: () => void;
+    const hold = new Promise<void>((resolve) => { releaseLogin = resolve; });
+    await guest.route('**/api/auth/login', async (route) => {
+      await hold;
+      await route.continue();
+    });
+    const started = guest.waitForRequest('**/api/auth/login');
+    const loginResponse = guest.waitForResponse('**/api/auth/login');
+    try {
+      await signIn(guest);
+      await started;
+      await guest.goBack();
+      await expect(guest).toHaveURL(lobby);
+      await expect(login).toBeHidden();
+      await expect(invite).toBeHidden();
+    } finally {
+      releaseLogin();
+    }
+    expect((await loginResponse).status()).toBe(200);
+    await guest.evaluate(async () => navigator.locks.request('vanillagame:session', () => {}));
+    const session = await guest.request.get(`${fixture.origin}/api/session`).then((response) => response.json()) as Session;
+    expect(session.player?.kind).toBe('account');
+    const { rowCount } = await fixture.pool.query('SELECT principal_id FROM room_members WHERE room_id = $1 AND principal_id = $2',
+      [room.id, session.player?.id]);
+    expect(rowCount).toBe(0);
+    expect(invitePosts).toBe(1);
+    await expect(guest).toHaveURL(lobby);
+  } finally {
+    await guest.close();
+  }
+});
+
+test('refreshes a stale full room and leaves a new page alone when a join response arrives late', async ({ page, browser, isMobile }) => {
+  const device = { viewport: page.viewportSize()!, isMobile, hasTouch: isMobile };
+  const guest = await browser.newPage(device);
+  const lastSeat = await browser.newPage(device);
+  const lobby = `${fixture.origin}/${fixtureGame.id}/lobby`;
+  try {
+    await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [fixtureGame.id]);
+    await page.goto(lobby);
+    await enterGuest(page);
+    const full = await createRoom(page, '马上满房', 'public');
+    const late = await createRoom(page, '迟到的加入结果', 'public');
+    const fullAddress = `${fixture.origin}/${fixtureGame.id}/room/${full.number}`;
+
+    await guest.goto(lobby);
+    const row = guest.getByRole('listitem').filter({ hasText: full.name });
+    await expect(row.getByRole('button', { name: '加入', exact: true })).toBeEnabled();
+    await lastSeat.goto(fullAddress);
+    await expect(lastSeat.getByRole('button', { name: '准备', exact: true })).toBeVisible();
+    await row.getByRole('button', { name: '加入', exact: true }).click();
+    await expect(guest.getByRole('alert')).toHaveText('房间已满。');
+    await expect(guest).toHaveURL(lobby);
+    await expect(row).toHaveCount(0);
+
+    let sendLateResponse!: () => void;
+    const hold = new Promise<void>((resolve) => { sendLateResponse = resolve; });
+    let alreadyJoined!: (status: number) => void;
+    const posted = new Promise<number>((resolve) => { alreadyJoined = resolve; });
+    let posts = 0;
+    await guest.route(`**/api/rooms/${late.id}/join`, async (route) => {
+      posts++;
+      const response = await route.fetch();
+      alreadyJoined(response.status());
+      await hold;
+      await route.fulfill({ response });
+    });
+    try {
+      await guest.getByRole('button', { name: late.name }).click();
+      expect(await posted).toBe(200);
+      await guest.getByRole('link', { name: 'VanillaGame' }).click();
+    } finally {
+      sendLateResponse();
+    }
+    await expect(guest).toHaveURL(`${fixture.origin}/`);
+    await expect(guest.getByRole('heading', { name: '主页' })).toBeVisible();
+    await guest.goto(`${fixture.origin}/${fixtureGame.id}/room/${late.number}`);
+    await expect(guest.getByRole('button', { name: '准备', exact: true })).toBeVisible();
+    expect(posts).toBe(1);
+  } finally {
+    await guest.close();
+    await lastSeat.close();
   }
 });
 

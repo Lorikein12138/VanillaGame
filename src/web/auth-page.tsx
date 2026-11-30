@@ -1,3 +1,4 @@
+import { useEffect, useId, useRef } from 'react';
 import type { FormEvent } from 'react';
 import { limits } from '../shared/platform.ts';
 import type { Player, Session } from '../shared/platform.ts';
@@ -16,15 +17,28 @@ const authCopy = {
   reset: { heading: '重设密码', intro: '设置新的密码后，其他设备需重新登录。', action: '保存新密码' },
 };
 
-export function AuthPage({ view, player, onLogin, onCancel }: {
-  view: AuthView; player?: Player | null; onLogin: (player: Player | null) => void; onCancel?: () => void;
+export function AuthPage({ view, player, onLogin, modal }: {
+  view: AuthView; player?: Player | null; onLogin: (player: Player | null) => void;
+  modal?: { title: string; onCancel: () => void };
 }) {
   const task = useTask();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
   const copy = authCopy[view];
   const linkForm = view === 'verify' || view === 'reset';
   const newPassword = view === 'register' || view === 'reset';
   const token = new URLSearchParams(location.hash.slice(1)).get('token');
   const missingToken = linkForm && !token;
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    element.showModal();
+    element.querySelector<HTMLInputElement>('input[name="email"]')?.focus();
+  }, []);
+  function closeModal() {
+    dialog.current?.close();
+    modal?.onCancel();
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -52,8 +66,9 @@ export function AuthPage({ view, player, onLogin, onCancel }: {
             const session = view === 'verify'
               ? await api<Session>('/auth/verify-email', 'POST', { token, password })
               : await api<Session>('/auth/login', 'POST', { email, password });
+            dialog.current?.close();
             onLogin(session.player);
-            if (!onCancel) continueHere('/account', { replace: true });
+            if (!modal) continueHere('/account', { replace: true });
           });
       }
     });
@@ -63,31 +78,37 @@ export function AuthPage({ view, player, onLogin, onCancel }: {
     <div className="panel form-panel"><p>当前已登录 {player.displayName}。</p><a href="/account">查看账户</a></div>
   </Page>;
 
-  return <Page title={copy.heading} intro={copy.intro}>
-    <div className="panel form-panel">
-      <Feedback error={missingToken ? '链接缺少验证凭证，请重新申请。' : task.error} notice={task.notice} />
-      {!missingToken && <form onSubmit={submit}>
-        <fieldset disabled={task.busy}>
-          {view === 'register' && <label className="field">昵称
-            <input name="displayName" autoComplete="nickname" maxLength={limits.name} required defaultValue={player?.displayName} />
-          </label>}
-          {!linkForm && <label className="field">邮箱
-            <input name="email" type="email" autoComplete="email" maxLength={254} required />
-          </label>}
-          {view !== 'forgot' && <label className="field">{view === 'reset' ? '新密码' : '密码'}
-            <input name="password" type="password" autoComplete={newPassword ? 'new-password' : 'current-password'}
-              minLength={newPassword ? limits.passwordMin : undefined} maxLength={limits.passwordMax} aria-describedby={newPassword ? 'password-hint' : undefined} required />
-            {newPassword && <span className="field-help" id="password-hint">至少 {limits.passwordMin} 个字符。</span>}
-          </label>}
-          <button className="primary" type="submit">{task.busy ? '处理中…' : copy.action}</button>
-        </fieldset>
-      </form>}
-      <div className="form-links">
-        {onCancel && <button className="text-button" type="button" onClick={onCancel}>返回上一步</button>}
-        {view !== 'login' && <a href="/login">返回登录</a>}
-        {(view === 'login' || view === 'verify') && <a href="/register">注册账号</a>}
-        {(view === 'login' || view === 'reset') && <a href="/forgot">找回密码</a>}
-      </div>
+  const form = <>
+    <Feedback error={missingToken ? '链接缺少验证凭证，请重新申请。' : task.error} notice={task.notice} />
+    {!missingToken && <form onSubmit={submit}>
+      <fieldset disabled={task.busy}>
+        {view === 'register' && <label className="field">昵称
+          <input name="displayName" autoComplete="nickname" maxLength={limits.name} required defaultValue={player?.displayName} />
+        </label>}
+        {!linkForm && <label className="field">邮箱
+          <input name="email" type="email" autoComplete="email" maxLength={254} required />
+        </label>}
+        {view !== 'forgot' && <label className="field">{view === 'reset' ? '新密码' : '密码'}
+          <input name="password" type="password" autoComplete={newPassword ? 'new-password' : 'current-password'}
+            minLength={newPassword ? limits.passwordMin : undefined} maxLength={limits.passwordMax} aria-describedby={newPassword ? 'password-hint' : undefined} required />
+          {newPassword && <span className="field-help" id="password-hint">至少 {limits.passwordMin} 个字符。</span>}
+        </label>}
+        <button className="primary" type="submit">{task.busy ? '处理中…' : copy.action}</button>
+      </fieldset>
+    </form>}
+    <div className="form-links">
+      {view !== 'login' && <a href="/login">返回登录</a>}
+      {(view === 'login' || view === 'verify') && <a href="/register">注册账号</a>}
+      {(view === 'login' || view === 'reset') && <a href="/forgot">找回密码</a>}
     </div>
-  </Page>;
+  </>;
+  if (modal) return <dialog className="room-entry-dialog" ref={dialog} aria-labelledby={title} onCancel={(event) => {
+    event.preventDefault();
+    if (!task.busy) closeModal();
+  }}>
+    <header><h2 id={title}>{modal.title}</h2><button className="soft-button" type="button" disabled={task.busy}
+      onClick={closeModal}>取消</button></header>
+    {form}
+  </dialog>;
+  return <Page title={copy.heading} intro={copy.intro}><div className="panel form-panel">{form}</div></Page>;
 }

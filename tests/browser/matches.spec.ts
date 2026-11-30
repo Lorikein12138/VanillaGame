@@ -41,7 +41,7 @@ test('plays from two personalized sessions, retries and keeps guest results with
     const publicRooms = friend.getByRole('region', { name: '公开房间' });
     await publicRooms.getByRole('button', { name: '刷新' }).click();
     await expect(publicRooms.getByText('1 间可加入')).toBeVisible();
-    await expect(publicRooms.getByRole('link', { name: '计数验收房' })).toBeVisible();
+    await expect(publicRooms.getByRole('button', { name: '计数验收房' })).toBeVisible();
     await friend.getByRole('button', { name: '快速匹配' }).click();
     await friend.getByRole('button', { name: '准备', exact: true }).click();
     const waitingPath = page.url();

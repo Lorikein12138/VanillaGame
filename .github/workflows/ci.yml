@@ -214,7 +214,7 @@ jobs:
           host="$COOKIE_JAR.host"
           touch "$admin" "$host"
           request "$host" /health | jq -e '.status == "ok"' > /dev/null
-          for page in / /risk-300/lobby /risk-300/room/ABCD1234EFGH5678 /risk-300/room/ABCD1234EFGH5678/Z9Y8X7 /risk-300/game/ABCD1234EFGH5678 /matches /my-matches /results /account /console /console/login /login; do
+          for page in / /risk-300/lobby /risk-300/room/ABCD1234EFGH5678 /risk-300/room/ABCD1234EFGH5678/Z9Y8X7 /risk-300/game/ABCD1234EFGH5678 /matches /my-matches /results /account /console /console/login /console/games /console/mail /login; do
             curl --fail-with-body --silent --show-error "$PUBLIC_URL$page" | grep -q 'VanillaGame'
           done
           for missing in /api/lobby /api/room/example /assets/unknown.js; do

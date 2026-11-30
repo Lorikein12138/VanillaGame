@@ -4,7 +4,7 @@ import { canonicalPage } from './routes.ts';
 const changed = 'vanillagame:navigation';
 let publishedHref = location.href;
 let pageRevision = 0;
-const applicationPage = /^\/(?:$|(?:account|matches|my-matches|results|login|register|verify|forgot|reset|console(?:\/login)?)\/?$|(?:results|rooms)\/[^/]+$|invite(?:\/resume)?$|[^/]+\/(?:lobby(?:\/(?:create|invite))?|room\/[^/]+(?:\/[^/]+)?|game\/[^/]+)$)/;
+const applicationPage = /^\/(?:$|(?:account|matches|my-matches|results|login|register|verify|forgot|reset|console(?:\/(?:login|games|mail))?)\/?$|(?:results|rooms)\/[^/]+$|invite(?:\/resume)?$|[^/]+\/(?:lobby(?:\/(?:create|invite))?|room\/[^/]+(?:\/[^/]+)?|game\/[^/]+)$)/;
 
 function normalizeAddress() {
   const url = canonicalPage(new URL(location.href));
@@ -19,10 +19,15 @@ export function navigate(href: string, options: { replace?: boolean; preserveVie
   if (!options.preserveView) publishAddress();
 }
 
-export function navigationForCurrentPage(): typeof navigate {
+export function currentPageGuard() {
   const origin = pageRevision;
+  return () => origin === pageRevision;
+}
+
+export function navigationForCurrentPage(): typeof navigate {
+  const isCurrent = currentPageGuard();
   return (href, options) => {
-    if (origin === pageRevision) navigate(href, options);
+    if (isCurrent()) navigate(href, options);
   };
 }
 

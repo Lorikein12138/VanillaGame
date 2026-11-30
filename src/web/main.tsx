@@ -3,10 +3,12 @@ import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { AuthView } from './auth-page.tsx';
 import { Feedback, Page } from './components.tsx';
+import { ConsoleAccess } from './console-shell.tsx';
 import { NavIcon } from './nav-icon.tsx';
 import { NoticeProvider } from './notices.tsx';
 import { setupNavigation, useLocation } from './navigation.ts';
-import { pathSegment } from './routes.ts';
+import { inviteFragment } from './room-entry.ts';
+import { consoleRoute, pathSegment } from './routes.ts';
 import { useAppSession } from './session.ts';
 import { FocusedGameContext } from './workbench-mode.ts';
 import brandMark from './assets/VanillaClub.png';
@@ -20,8 +22,8 @@ const MyMatchesPage = lazy(() => import('./my-matches.tsx').then((page) => ({ de
 const OwnResultsPage = lazy(() => import('./results-page.tsx').then((page) => ({ default: page.OwnResultsPage })));
 const ResultsPage = lazy(() => import('./results-page.tsx').then((page) => ({ default: page.ResultsPage })));
 const AuthPage = lazy(() => import('./auth-page.tsx').then((page) => ({ default: page.AuthPage })));
-const InvitePage = lazy(() => import('./rooms.tsx').then((page) => ({ default: page.InvitePage })));
-const RoomAddressPage = lazy(() => import('./rooms.tsx').then((page) => ({ default: page.RoomAddressPage })));
+const LegacyInviteDialog = lazy(() => import('./invite-dialog.tsx').then((page) => ({ default: page.LegacyInviteDialog })));
+const RoomAddressPage = lazy(() => import('./room-address.tsx').then((page) => ({ default: page.RoomAddressPage })));
 const RoomPage = lazy(() => import('./rooms.tsx').then((page) => ({ default: page.RoomPage })));
 
 const authViews: readonly AuthView[] = ['login', 'register', 'verify', 'forgot', 'reset'];
@@ -144,7 +146,7 @@ function RouteView({ href, visited, children }: { href: string; visited: React.M
   return <div className="route-view">{children}</div>;
 }
 
-class RouteErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+class RouteErrorBoundary extends Component<{ children: ReactNode; fallback?: ReactNode }, { failed: boolean }> {
   state = { failed: false };
 
   static getDerivedStateFromError() {
@@ -153,6 +155,7 @@ class RouteErrorBoundary extends Component<{ children: ReactNode }, { failed: bo
 
   render() {
     if (!this.state.failed) return this.props.children;
+    if (this.props.fallback) return this.props.fallback;
     return <div className="route-view">
       <Page title="页面加载失败" workbench>
         <Feedback error="此页面暂时无法加载。可以重新加载当前页面。" />
@@ -165,19 +168,22 @@ class RouteErrorBoundary extends Component<{ children: ReactNode }, { failed: bo
 function App() {
   const url = useLocation();
   const path = url.pathname.replace(/\/$/, '') || '/';
-  if (path === '/console' || path === '/console/login') return <ConsoleApp url={url} path={path} />;
+  const adminRoute = consoleRoute(path);
+  if (adminRoute) return <ConsoleApp route={adminRoute} path={path} />;
   return <PlayerApp url={url} path={path} />;
 }
 
-function ConsoleApp({ url, path }: { url: URL; path: string }) {
-  const visited = useRef(url.href);
-  return <NoticeProvider scope={path}><Workbench path={path}>
-    <RouteErrorBoundary>
-      <Suspense fallback={<p role="status" className="route-status">正在加载页面…</p>}>
-        <RouteView href={url.href} visited={visited}><AdminPage login={path === '/console/login'} /></RouteView>
+function ConsoleApp({ route, path }: { route: NonNullable<ReturnType<typeof consoleRoute>>; path: string }) {
+  return <NoticeProvider scope={path}>
+    <RouteErrorBoundary fallback={<ConsoleAccess title="管理后台">
+      <p className="console-help">管理后台暂时无法加载。</p>
+      <button className="soft-button" type="button" onClick={() => location.reload()}>重新加载当前页面</button>
+    </ConsoleAccess>}>
+      <Suspense fallback={<ConsoleAccess title="管理后台"><p role="status">正在加载后台…</p></ConsoleAccess>}>
+        <AdminPage route={route} />
       </Suspense>
     </RouteErrorBoundary>
-  </Workbench></NoticeProvider>;
+  </NoticeProvider>;
 }
 
 function PlayerApp({ url, path }: { url: URL; path: string }) {
@@ -186,10 +192,12 @@ function PlayerApp({ url, path }: { url: URL; path: string }) {
   const roomNumber = pathSegment(routeTarget);
   const legacyRoomId = routeRoot === 'rooms' && !routeTarget ? pathSegment(routeKind) : '';
   const roomRoute = gameId && roomNumber && (routeKind === 'room' || routeKind === 'game') && !inviteCode;
+  const inviteLobby = gameId && routeKind === 'lobby' && routeTarget === 'invite' && !inviteCode;
   const authView = authViews.find((view) => path === '/' + view);
   const { player, loading, error, onPlayer, retry } = useAppSession();
   const visited = useRef(url.href);
-  const routeKey = roomRoute ? 'room:' + gameId + ':' + roomNumber : path + url.search;
+  const routeKey = roomRoute ? 'room:' + gameId + ':' + roomNumber
+    : inviteLobby ? path.slice(0, -'/invite'.length) + url.search : path + url.search;
   const credentialHash = authView === 'verify' || authView === 'reset' || routeRoot === 'invite' ? url.hash : '';
   const sessionWait = <p role="status" className="route-status">正在读取会话…</p>;
   const loadingRoute = <p role="status" className="route-status">正在加载页面…</p>;
@@ -200,13 +208,16 @@ function PlayerApp({ url, path }: { url: URL; path: string }) {
   else if (routeRoot === 'results' && routeKind && !routeTarget) content = loading ? sessionWait
     : <ResultsPage key={player?.id} playerId={pathSegment(routeKind)} />;
   else if (authView) content = loading ? sessionWait : <AuthPage view={authView} player={player} onLogin={onPlayer} />;
-  else if (gameId && routeKind === 'lobby' && routeTarget === 'invite' && !inviteCode) content = <InvitePage gameId={gameId} player={player} loading={loading} onPlayer={onPlayer} />;
-  else if (gameId && routeKind === 'lobby' && !routeTarget) content = <GameLobby gameId={gameId} player={player} />;
-  else if (path === '/invite') content = <InvitePage player={player} loading={loading} onPlayer={onPlayer} />;
+  else if (gameId && routeKind === 'lobby' && (!routeTarget || inviteLobby)) content = <GameLobby gameId={gameId} player={player} onPlayer={onPlayer} legacyInvite={!!inviteLobby} />;
+  else if (path === '/invite') {
+    const code = inviteFragment(url.hash);
+    content = code ? <RoomAddressPage code={code} player={player} loading={loading} onPlayer={onPlayer} />
+      : <><GameDirectory /><LegacyInviteDialog player={player} onPlayer={onPlayer} /></>;
+  }
   else if (gameId && roomNumber && routeKind === 'room' && inviteCode && !extra) {
-    content = <InvitePage gameId={gameId} roomNumber={roomNumber} inviteCode={pathSegment(inviteCode)} player={player} loading={loading} onPlayer={onPlayer} />;
+    content = <RoomAddressPage gameId={gameId} number={roomNumber} code={pathSegment(inviteCode)} player={player} loading={loading} onPlayer={onPlayer} />;
   } else if (roomRoute) {
-    content = <RoomAddressPage gameId={gameId} number={roomNumber} player={player} loading={loading} onPlayer={onPlayer} />;
+    content = <RoomAddressPage gameId={gameId} number={roomNumber} restoreOnly={routeKind === 'game'} player={player} loading={loading} onPlayer={onPlayer} />;
   } else if (legacyRoomId) {
     content = loading ? sessionWait
       : player ? <RoomPage key={player.id} id={legacyRoomId} player={player} />

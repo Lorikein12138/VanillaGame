@@ -8,7 +8,7 @@ import { NavIcon } from './nav-icon.tsx';
 import { NoticeProvider } from './notices.tsx';
 import { setupNavigation, useLocation } from './navigation.ts';
 import { inviteFragment } from './room-entry.ts';
-import { consoleRoute, pathSegment } from './routes.ts';
+import { consoleRoute, gameIdFromPath, pathSegment } from './routes.ts';
 import { useAppSession } from './session.ts';
 import { FocusedGameContext } from './workbench-mode.ts';
 import brandMark from './assets/VanillaClub.png';
@@ -188,7 +188,7 @@ function ConsoleApp({ route, path }: { route: NonNullable<ReturnType<typeof cons
 
 function PlayerApp({ url, path }: { url: URL; path: string }) {
   const [, routeRoot, routeKind, routeTarget, inviteCode, extra] = path.split('/');
-  const gameId = pathSegment(routeRoot);
+  const gameId = gameIdFromPath(routeRoot);
   const roomNumber = pathSegment(routeTarget);
   const legacyRoomId = routeRoot === 'rooms' && !routeTarget ? pathSegment(routeKind) : '';
   const roomRoute = gameId && roomNumber && (routeKind === 'room' || routeKind === 'game') && !inviteCode;

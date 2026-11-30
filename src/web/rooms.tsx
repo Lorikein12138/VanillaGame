@@ -10,7 +10,7 @@ import { outcomeLabels, rememberResult } from './results.ts';
 import { gameCover } from './game-art.ts';
 import { currentPageGuard, navigate, navigationForCurrentPage } from './navigation.ts';
 import { useRiskNotices } from './risk-notices.ts';
-import { gameUrl, matchQuery, pathSegment, privateInviteUrl, roomUrl } from './routes.ts';
+import { gameIdFromPath, gameUrl, matchQuery, pathSegment, privateInviteUrl, roomUrl } from './routes.ts';
 import { useFocusedGame } from './workbench-mode.ts';
 
 interface RoomEnd { code: string; message: string }
@@ -45,7 +45,7 @@ function savedMatch(roomId: string, viewerId: string) {
 function atRoom(room: RoomView) {
   const [, scope, kind, number] = location.pathname.split('/');
   return scope === 'rooms' ? pathSegment(kind).toLowerCase() === room.id.toLowerCase()
-    : (kind === 'room' || kind === 'game') && pathSegment(scope) === room.game.id && pathSegment(number) === room.number;
+    : (kind === 'room' || kind === 'game') && gameIdFromPath(scope) === room.game.id && pathSegment(number) === room.number;
 }
 
 function useRoom(id: string, viewerId: string, isCurrent: () => boolean, reopen: (href: string) => void) {

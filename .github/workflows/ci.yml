@@ -214,8 +214,13 @@ jobs:
           host="$COOKIE_JAR.host"
           touch "$admin" "$host"
           request "$host" /health | jq -e '.status == "ok"' > /dev/null
-          for page in / /risk-300/lobby /risk-300/room/ABCD1234EFGH5678 /risk-300/room/ABCD1234EFGH5678/Z9Y8X7 /risk-300/game/ABCD1234EFGH5678 /matches /my-matches /results /account /console /console/login /console/games /console/mail /login; do
+          for page in / /matches /my-matches /results /account /console /console/login /console/games /console/mail /login; do
             curl --fail-with-body --silent --show-error "$PUBLIC_URL$page" | grep -q 'VanillaGame'
+          done
+          for slug in one-more-step risk-300; do
+            for page in /lobby /lobby/create /lobby/invite /room/ABCD1234EFGH5678 /room/ABCD1234EFGH5678/Z9Y8X7 /game/ABCD1234EFGH5678; do
+              curl --fail-with-body --silent --show-error "$PUBLIC_URL/$slug$page" | grep -q 'VanillaGame'
+            done
           done
           for missing in /api/lobby /api/room/example /assets/unknown.js; do
             test "$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$PUBLIC_URL$missing")" = 404
@@ -236,7 +241,7 @@ jobs:
           request "$host" "/rooms/$id/actions" -d '{"action":"add-bot"}' | jq -e '.members | any(.isBot and .ready)' > /dev/null
           started="$(request "$host" "/rooms/$id/actions" -d '{"action":"start"}')"
           match="$(jq -er '.match | select(.status == "active") | .id' <<< "$started")"
-          curl --fail-with-body --silent --show-error "$PUBLIC_URL/risk-300/game/$number" | grep -q 'VanillaGame'
+          curl --fail-with-body --silent --show-error "$PUBLIC_URL/one-more-step/game/$number" | grep -q 'VanillaGame'
           docker compose stop app db
           docker compose up -d --wait --wait-timeout 60
           after="$(request "$host" /session)"

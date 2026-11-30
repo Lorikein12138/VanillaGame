@@ -23,7 +23,7 @@ test('uses a server clock sample despite device skew, and gives special targets 
       };
     });
     await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [riskGame.id]);
-    await page.goto(`${origin}/${riskGame.id}/lobby`);
+    await page.goto(`${origin}/one-more-step/lobby`);
     await expect(page.getByRole('button', { name: '创建房间' })).toBeVisible();
     async function post(path: string, data: object) {
       const response = await page.request.post(origin + path, { headers: { origin }, data });
@@ -41,7 +41,8 @@ test('uses a server clock sample despite device skew, and gives special targets 
     await fixture.pool.query(`UPDATE matches SET state = $2, decision_actor_id = $3, decision_opened_at = clock_timestamp(),
       decision_deadline_at = clock_timestamp() + interval '30 seconds' WHERE room_id = $1`,
     [room.id, JSON.stringify(initial.state), room.viewerId]);
-    await page.goto(`${origin}/${riskGame.id}/game/${room.number}`);
+    await page.goto(`${origin}/${riskGame.id}/game/${room.number}?source=share#shared`);
+    await expect(page).toHaveURL(`${origin}/one-more-step/game/${room.number}?source=share#shared`);
     const progress = page.getByRole('progressbar', { name: '行动剩余秒数' });
     const seconds = async () => Number(await progress.getAttribute('value'));
     await expect(progress).toHaveAttribute('max', '30');
@@ -90,10 +91,13 @@ test('a single visitor opens Risk 300, adds AI and draws an illustrated card', a
     await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [riskGame.id]);
     await page.goto(fixture.origin);
     const game = page.getByRole('link', { name: riskGame.name, exact: true });
+    await expect(game).toHaveAttribute('href', '/one-more-step/lobby');
     await expect(game.locator('img')).toBeVisible();
     expect(await game.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    const currentDocument = await page.evaluateHandle(() => document);
     await game.click();
-    await expect(page).toHaveURL(/\/risk-300\/lobby$/);
+    await expect(page).toHaveURL(/\/one-more-step\/lobby$/);
+    expect(await currentDocument.evaluate((original) => original === document)).toBe(true);
     await expect(page.getByRole('heading', { name: '再探一步 - 游戏大厅' })).toBeVisible();
     await expect(page).toHaveTitle('再探一步 - 游戏大厅 · VanillaGame');
     const rulesButton = page.getByRole('button', { name: '查看规则' });
@@ -132,20 +136,20 @@ test('a single visitor opens Risk 300, adds AI and draws an illustrated card', a
     await page.keyboard.press('Escape');
     await expect(form).toBeHidden();
     await expect(create).toBeFocused();
-    await expect(page).toHaveURL(/\/risk-300\/lobby$/);
+    await expect(page).toHaveURL(/\/one-more-step\/lobby$/);
     await create.click();
     await expect(name).toHaveValue(/^再探一步 #[0-9A-Z]{4}$/);
     const roomName = await name.inputValue();
     expect(roomName).not.toBe(firstName);
     await form.getByRole('spinbutton', { name: '座位数' }).fill('2');
     await page.getByRole('dialog', { name: '创建房间' }).getByRole('button', { name: '创建房间' }).click();
-    await expect(page).toHaveURL(/\/risk-300\/room\/[A-Z0-9]{16}$/);
+    await expect(page).toHaveURL(/\/one-more-step\/room\/[A-Z0-9]{16}$/);
     await expect(page.getByRole('heading', { name: roomName })).toBeVisible();
     await page.getByRole('button', { name: '添加 AI' }).click();
     await expect(page.getByText('AI 1', { exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: '再探一步 - 游戏大厅' })).toHaveCount(0);
     await page.getByRole('button', { name: '开始游戏' }).click();
-    await expect(page).toHaveURL(/\/risk-300\/game\/[A-Z0-9]{16}$/);
+    await expect(page).toHaveURL(/\/one-more-step\/game\/[A-Z0-9]{16}$/);
     await expect(page.getByRole('navigation', { name: '主要导航' })).toHaveCount(0);
     const play = page.getByRole('region', { name: '对局', exact: true });
     await expect(page.getByRole('progressbar', { name: '行动剩余秒数' })).toBeVisible();
@@ -157,6 +161,59 @@ test('a single visitor opens Risk 300, adds AI and draws an illustrated card', a
     await expect(page.locator('.risk-motion')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()?.width);
   } finally {
+    await page.context().close();
+    fixture.app.server.closeAllConnections();
+    await fixture.close();
+  }
+});
+
+test('normalizes legacy Risk 300 addresses and accepts old private invitation links', async ({ page, browser, isMobile }) => {
+  const fixture = await startRoomFixture(true, 'registered');
+  const guest = await browser.newPage({ viewport: page.viewportSize()!, isMobile, hasTouch: isMobile });
+  const { origin } = fixture;
+  const lobby = `${origin}/one-more-step/lobby`;
+  const legacy = `${origin}/${riskGame.id}`;
+  const extras = '?source=share#shared';
+  try {
+    await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [riskGame.id]);
+    await page.goto(`${legacy}/lobby/create${extras}`);
+    await expect(page).toHaveURL(lobby + extras);
+    await expect(page.getByRole('heading', { name: '再探一步 - 游戏大厅' })).toBeVisible();
+    const response = await page.request.post(origin + '/api/rooms', {
+      headers: { origin }, data: { gameId: riskGame.id, name: '新旧邀请链接', capacity: 3, visibility: 'private' },
+    });
+    expect(response.status()).toBe(201);
+    const room = await response.json() as RoomView;
+    expect(room.game.id).toBe('risk-300');
+    const roomPath = `/room/${room.number}`;
+    const canonical = origin + '/one-more-step' + roomPath;
+    await page.goto(legacy + roomPath + extras);
+    await expect(page).toHaveURL(canonical + extras);
+    await expect(page.getByRole('heading', { name: room.name })).toBeVisible();
+    await page.getByRole('button', { name: '生成邀请链接' }).click();
+    const inviteInput = page.getByRole('textbox', { name: '邀请链接' });
+    await expect(inviteInput).toHaveValue(/\/one-more-step\/room\/[A-Z0-9]{16}\/[A-Z0-9]{6}$/);
+    const invite = new URL(await inviteInput.inputValue());
+    const oldInvite = invite.href.replace('/one-more-step/', '/risk-300/');
+    for (const link of [invite.href, oldInvite]) {
+      const headers = (await page.request.get(link)).headers();
+      expect(headers['cache-control']).toBe('no-store');
+      expect(headers['referrer-policy']).toBe('no-referrer');
+    }
+
+    await guest.goto(oldInvite + extras);
+    await expect(guest).toHaveURL(canonical);
+    await expect(guest.getByRole('heading', { name: room.name })).toBeVisible();
+    await guest.context().clearCookies();
+    await guest.goto(legacy + '/lobby/invite' + extras);
+    await expect(guest).toHaveURL(lobby + '/invite' + extras);
+    const dialog = guest.getByRole('dialog', { name: '使用邀请码' });
+    await dialog.getByRole('textbox', { name: '邀请码或邀请链接' }).fill(oldInvite);
+    await dialog.getByRole('button', { name: '加入房间' }).click();
+    await expect(guest).toHaveURL(canonical);
+    await expect(guest.getByRole('heading', { name: room.name })).toBeVisible();
+  } finally {
+    await guest.close();
     await page.context().close();
     fixture.app.server.closeAllConnections();
     await fixture.close();
@@ -189,14 +246,14 @@ test('loads the active table once and animates confirmed draws and target effect
       };
     });
     await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [riskGame.id]);
-    await page.goto(`${origin}/${riskGame.id}/lobby`);
+    await page.goto(`${origin}/one-more-step/lobby`);
     await expect(page.getByRole('button', { name: '创建房间' })).toBeVisible();
     const created = await page.request.post(origin + '/api/rooms', {
       headers: { origin }, data: { gameId: riskGame.id, name: '动效验收桌', capacity: 2, visibility: 'public' },
     });
     expect(created.status()).toBe(201);
     const room = await created.json() as RoomView;
-    const address = `${origin}/${riskGame.id}/room/${room.number}`;
+    const address = `${origin}/one-more-step/room/${room.number}`;
     await Promise.all([page.goto(address), guest.goto(address)]);
     await guest.getByRole('button', { name: '准备', exact: true }).click();
     const current = await guest.request.get(origin + '/api/session').then((response) => response.json());
@@ -290,7 +347,7 @@ test('loads the active table once and animates confirmed draws and target effect
 test('keeps the full board, eight players and every hand card in view while offering public hand previews', async ({ page, isMobile }) => {
   const fixture = await startRoomFixture(true, 'registered');
   const origin = fixture.origin;
-  const lobby = `${origin}/${riskGame.id}/lobby`;
+  const lobby = `${origin}/one-more-step/lobby`;
   try {
     const viewport = page.viewportSize()!;
     if (!isMobile) await page.setViewportSize({ width: viewport.width, height: 640 });
@@ -305,11 +362,11 @@ test('keeps the full board, eight players and every hand card in view while offe
     }
     const room = await post('/api/rooms', { gameId: riskGame.id, name: '八人牌桌', capacity: 8, visibility: 'public' });
     const roomApi = `/api/rooms/${room.id}`;
-    await page.goto(`${origin}/${riskGame.id}/room/${room.number}`);
+    await page.goto(`${origin}/one-more-step/room/${room.number}`);
     await expect(page.getByRole('heading', { name: '八人牌桌' })).toBeVisible();
     for (let seat = 1; seat < 8; seat++) await post(roomApi + '/actions', { action: 'add-bot' });
     await post(roomApi + '/actions', { action: 'start', expectedRulesRevision: room.rulesRevision });
-    await expect(page).toHaveURL(/\/risk-300\/game\/[A-Z0-9]{16}$/);
+    await expect(page).toHaveURL(/\/one-more-step\/game\/[A-Z0-9]{16}$/);
 
     // Seed a late round so the layout sees full hands and real special-card choices immediately.
     const { rows } = await fixture.pool.query<{ state: { players: Record<string, unknown>[] } }>(

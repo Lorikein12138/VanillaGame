@@ -1,6 +1,6 @@
 import type { RoomDirectoryEntry, RoomView, Session } from '../shared/platform.ts';
 import { ApiError, api } from './api.ts';
-import { canonicalPage, pathSegment, roomUrl } from './routes.ts';
+import { canonicalPage, gameIdFromPath, roomUrl } from './routes.ts';
 import { changeSession } from './session.ts';
 
 export type RoomAddress = { gameId: string; number: string; code?: string };
@@ -26,7 +26,7 @@ export function parseInvite(value: string, gameId?: string, number = ''): Invite
     const url = canonicalPage(new URL(code, location.origin));
     if (url.origin === location.origin && (code.startsWith('/') || /^https?:\/\//i.test(code))) {
       const [, root, kind, target, shortCode, extra] = url.pathname.replace(/\/$/, '').split('/');
-      const game = pathSegment(root);
+      const game = gameIdFromPath(root);
       if (game && kind === 'room' && extra === undefined && roomNumber.test(target) && (shortCode === undefined || shortInvite.test(shortCode))) {
         return { gameId: game, number: target, code: shortCode };
       }

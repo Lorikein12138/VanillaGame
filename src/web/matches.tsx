@@ -1,5 +1,5 @@
 import { lazy, Suspense, useRef, useState } from 'react';
-import type { GameView, JsonValue, MatchDecision, RoomView } from '../shared/platform.ts';
+import type { GameView, JsonValue, MatchDecision, MatchView, RoomView } from '../shared/platform.ts';
 import { riskGame } from '../shared/risk-300.ts';
 import { ApiError, api, useTask } from './api.ts';
 import { CardActions, CardPlay } from './card-play.tsx';
@@ -13,6 +13,7 @@ export interface GamePanelProps {
   submit(move: JsonValue): void;
   busy: boolean;
   room: RoomView;
+  active: boolean;
   decision?: MatchDecision;
   receivedAt: number;
 }
@@ -24,7 +25,8 @@ function isRiskGame(game: RoomView['game']) {
 }
 
 export function hasGameInformation(room: RoomView) {
-  return !!room.match && isRiskGame(room.game);
+  const details = room.match?.view.details;
+  return isRiskGame(room.game) && !!details && typeof details === 'object' && 'round' in details && Array.isArray(details.seats);
 }
 
 function DefaultGamePanel({ view, revision, submit, busy }: GamePanelProps) {
@@ -109,24 +111,25 @@ function useMatchCommand<Command extends VersionedCommand, Response>(
   };
 }
 
-export function MatchPanel({ room, match, receivedAt, update, roundTarget, scoresTarget, motion }: {
+export function MatchPanel({ room, match, receivedAt, update, scoresTarget, motion }: {
   room: RoomView;
-  match: Extract<RoomView['match'], { status: 'active' }>;
+  match: MatchView;
   receivedAt: number;
   update(snapshot: RoomView): void;
-  roundTarget: HTMLElement | null;
   scoresTarget: HTMLElement | null;
   motion?: RiskMotionBatch;
 }) {
   const task = useMatchCommand<PendingMove, RoomView>(room, update, update);
+  const active = match.status === 'active';
   function submit(move: JsonValue) {
+    if (!active) return;
     task.submit({ action: 'move', matchId: match.id, presenceGeneration: room.viewerPresenceGeneration, move });
   }
 
-  const presentation = isRiskGame(room.game);
+  const presentation = hasGameInformation(room);
   const props = {
-    view: match.view, revision: room.revision, room, receivedAt, decision: match.decision,
-    submit, busy: task.busy || !!task.pending,
+    view: match.view, revision: room.revision, room, receivedAt, active, decision: active ? match.decision : undefined,
+    submit, busy: !active || task.busy || !!task.pending,
   };
   return <>
     <div className="room-table">
@@ -134,13 +137,13 @@ export function MatchPanel({ room, match, receivedAt, update, roundTarget, score
         id="game-table" tabIndex={-1} aria-labelledby="match-heading">
         <header className={presentation ? 'loading-text' : 'match-heading'}>
           <h2 id="match-heading">对局</h2>
-          {!presentation && <button className="soft-button match-information-link" type="button" onClick={() => focusSection('room-information')}>房间信息</button>}
+          {active && !presentation && <button className="soft-button match-information-link" type="button" onClick={() => focusSection('room-information')}>房间信息</button>}
         </header>
-        <Feedback error={task.error} />
+        {active && <Feedback error={task.error} />}
         {presentation ? <Suspense fallback={<LoadingIndicator message="正在加载牌桌…" />}>
-          <RiskPresentation {...props} roundTarget={roundTarget} scoresTarget={scoresTarget} motion={motion} />
+          <RiskPresentation {...props} scoresTarget={scoresTarget} motion={motion} />
         </Suspense> : <DefaultGamePanel {...props} />}
-        {task.pending && !task.busy && <button className="soft-button match-retry" type="button" onClick={task.retry}>重试操作</button>}
+        {active && task.pending && !task.busy && <button className="soft-button match-retry" type="button" onClick={task.retry}>重试操作</button>}
       </section>
     </div>
   </>;

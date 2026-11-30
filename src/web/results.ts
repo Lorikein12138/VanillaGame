@@ -5,6 +5,7 @@ import { riskGame } from '../shared/risk-300.ts';
 export const outcomeLabels: Record<Result['outcome'], string> = {
   win: '胜利', loss: '落败', draw: '平局', completed: '已完成',
 };
+export const resultDateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 
 const localResultLimit = 100;
 const key = (playerId: string) => `vanillagame:results:${playerId}`;

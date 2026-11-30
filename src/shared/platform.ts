@@ -163,13 +163,28 @@ export interface MatchDecision {
   remainingMs?: number;
 }
 
+export interface MatchParticipant {
+  id: string;
+  name?: string;
+  seat?: number;
+  isBot?: boolean;
+  outcome?: Result['outcome'];
+}
+
+export interface MatchEnding {
+  startedAt: string;
+  endedAt: string;
+  participants: MatchParticipant[];
+}
+
 export type MatchView = { id: string; status: 'active'; view: GameView; decision?: MatchDecision } | {
   id: string;
   status: 'finished';
   view: GameView;
+  ending: MatchEnding;
   result: Result;
   recordLocally: boolean;
-} | { id: string; status: 'cancelled'; view: GameView };
+} | { id: string; status: 'cancelled'; view: GameView; ending: MatchEnding };
 
 export interface SmtpSettings {
   enabled: boolean;

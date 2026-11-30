@@ -11,6 +11,20 @@ type NoticeQueue = {
 
 const Context = createContext<NoticeQueue | null>(null);
 
+function VisibleNotice({ notice, remove }: { notice: Notice; remove(id: number): void }) {
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const leave = window.setTimeout(() => setLeaving(true), 3000);
+    const expire = window.setTimeout(() => remove(notice.id), reduce ? 3000 : 3140);
+    return () => {
+      window.clearTimeout(leave);
+      window.clearTimeout(expire);
+    };
+  }, [notice.id, remove]);
+  return <div className="app-notice" data-kind={notice.kind} data-leaving={leaving}>{notice.text}</div>;
+}
+
 export function useNoticeSource() {
   const source = useId();
   const notices = useContext(Context);
@@ -25,30 +39,19 @@ function nativeField(target: EventTarget | null) {
 
 export function NoticeProvider({ children, scope }: { children: ReactNode; scope: string }) {
   const [queue, setQueue] = useState<Notice[]>([]);
-  const [leaving, setLeaving] = useState<number>();
   const [host] = useState(() => document.createElement('div'));
   const layer = useRef<HTMLDivElement>(null);
   const sequence = useRef(0);
-  const active = queue[0];
+  const active = queue.length > 0;
 
   const push = useCallback((source: string, kind: Kind, text: string) => {
     if (!text.trim()) return;
     const notice = { id: ++sequence.current, source, kind, text };
-    setQueue((pending) => [...pending, notice]);
+    setQueue((pending) => [...pending.slice(-2), notice]);
   }, []);
+  const remove = useCallback((id: number) => setQueue((pending) => pending.filter((notice) => notice.id !== id)), []);
   const cancel = useCallback((source: string) => setQueue((pending) => pending.filter((notice) => notice.source !== source)), []);
   const notices = useMemo(() => ({ push, cancel }), [push, cancel]);
-
-  useEffect(() => {
-    if (!active) return;
-    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const leave = window.setTimeout(() => setLeaving(active.id), 3000);
-    const remove = window.setTimeout(() => setQueue((pending) => pending.filter(({ id }) => id !== active.id)), reduce ? 3000 : 3140);
-    return () => {
-      window.clearTimeout(leave);
-      window.clearTimeout(remove);
-    };
-  }, [active]);
 
   useLayoutEffect(() => {
     function syncLayer(raise = false) {
@@ -77,7 +80,7 @@ export function NoticeProvider({ children, scope }: { children: ReactNode; scope
       document.removeEventListener('toggle', toggle, true);
       host.remove();
     };
-  }, [active?.id, host]);
+  }, [active, host]);
 
   useEffect(() => {
     const source = 'native-validation';
@@ -121,14 +124,14 @@ export function NoticeProvider({ children, scope }: { children: ReactNode; scope
   return <Context.Provider value={notices}>
     {children}
     {createPortal(<>
-      <div aria-live="assertive" aria-atomic="true" className="notice-live" role={active?.kind === 'error' ? 'alert' : undefined}>
-        {active?.kind === 'error' ? active.text : ''}
+      <div aria-live="assertive" aria-relevant="additions text" className="notice-live" role={queue.some(({ kind }) => kind === 'error') ? 'alert' : undefined}>
+        {queue.filter(({ kind }) => kind === 'error').map(({ id, text }) => <div key={id}>{text}</div>)}
       </div>
-      <div aria-live="polite" aria-atomic="true" className="notice-live" role={active && active.kind !== 'error' ? 'status' : undefined}>
-        {active && active.kind !== 'error' ? active.text : ''}
+      <div aria-live="polite" aria-relevant="additions text" className="notice-live" role={queue.some(({ kind }) => kind !== 'error') ? 'status' : undefined}>
+        {queue.filter(({ kind }) => kind !== 'error').map(({ id, text }) => <div key={id}>{text}</div>)}
       </div>
-      <div ref={layer} popover="manual" aria-hidden="true" className="notice-layer" data-active={!!active}>
-        {active && <div key={active.id} className="app-notice" data-kind={active.kind} data-leaving={leaving === active.id}>{active.text}</div>}
+      <div ref={layer} popover="manual" aria-hidden="true" className="notice-layer" data-active={active}>
+        {queue.map((notice) => <VisibleNotice key={notice.id} notice={notice} remove={remove} />)}
       </div>
     </>, host)}
   </Context.Provider>;

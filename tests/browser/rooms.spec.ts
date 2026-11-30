@@ -35,7 +35,7 @@ async function seedOtherAccount() {
 }
 
 async function enterGuest(page: Page) {
-  await expect(page.getByText(/欢迎回来，游客/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '创建房间' })).toBeVisible();
 }
 
 async function goAdmin(page: Page) {
@@ -58,7 +58,8 @@ async function seedWaitingRooms(principalId: string, name: string, first: number
 test('two sessions match, prepare, lock seats and exit on administrator disable', async ({ page, browser, isMobile }) => {
   const device = { viewport: page.viewportSize()!, isMobile, hasTouch: isMobile };
   const admin = await browser.newPage(device);
-  const guest = await browser.newPage(device);
+  const guestContext = await browser.newContext(device);
+  const guest = await guestContext.newPage();
   try {
     await goAdmin(admin);
     await admin.getByRole('button', { name: '启用', exact: true }).click();
@@ -81,10 +82,10 @@ test('two sessions match, prepare, lock seats and exit on administrator disable'
     });
     expect(iconWidth).toBeGreaterThan(0);
     await enterGuest(page);
-    await page.getByRole('link', { name: '创建房间' }).click();
+    await page.getByRole('button', { name: '创建房间' }).click();
     await page.getByRole('textbox', { name: '房间名称' }).fill('围桌验收');
     await page.getByRole('spinbutton', { name: '座位数' }).fill('2');
-    await page.getByRole('button', { name: '创建房间' }).click();
+    await page.getByRole('dialog', { name: '创建房间' }).getByRole('button', { name: '创建房间' }).click();
     await expect(page.getByRole('heading', { name: '围桌验收' })).toBeVisible();
     await expect(page).toHaveURL(/\/room\/[A-Z0-9]{16}$/);
     const roomPath = page.url();
@@ -108,20 +109,31 @@ test('two sessions match, prepare, lock seats and exit on administrator disable'
     await expect(page.getByText('已准备')).toBeVisible();
     if (isMobile) await guest.getByRole('button', { name: '展开导航' }).click();
     await page.getByRole('button', { name: '开始游戏' }).click();
-    await expect(guest.getByText('已开局，座位已锁定。')).toBeVisible();
+    await expect(guest.getByRole('button', { name: '退出游戏' })).toBeVisible();
     await expect(guest).toHaveURL(roomPath.replace('/room/', '/game/'));
     await expect(page).toHaveURL(roomPath.replace('/room/', '/game/'));
-    await expect(guest.getByRole('button', { name: '离开房间' })).toHaveCount(0);
+    await expect(guest.getByRole('button', { name: '退出房间' })).toHaveCount(0);
     await expect(guest.getByRole('navigation', { name: '主要导航' })).toHaveCount(0);
     await expect(guest.locator('main[inert]')).toHaveCount(0);
-    await guest.getByRole('link', { name: '退出房间' }).click();
+    const otherGuestTab = await guest.context().newPage();
+    await otherGuestTab.goto(guest.url());
+    await expect(otherGuestTab.getByRole('button', { name: '退出游戏' })).toBeVisible();
+    await guest.getByRole('button', { name: '退出游戏' }).click();
+    await guest.getByRole('button', { name: '确认退出' }).click();
+    const exited = otherGuestTab.getByRole('dialog', { name: '此连接已退出游戏' });
+    await expect(exited).toBeVisible();
+    await otherGuestTab.reload();
+    await expect(exited).toBeVisible();
+    await exited.getByRole('link', { name: '重新进入' }).click();
+    await expect(otherGuestTab.getByRole('button', { name: '退出游戏' })).toBeVisible();
+    await otherGuestTab.close();
     await guest.getByRole('navigation').getByRole('link', { name: '对局', exact: true }).click();
     const activeRooms = guest.getByRole('region', { name: '我的房间' });
     await expect(activeRooms.getByText('房间验收模块 · 版本 2 · 对局进行中')).toBeVisible();
     await activeRooms.getByRole('link', { name: '返回对局' }).click();
     await expect(guest.getByRole('heading', { name: '围桌验收' })).toBeVisible();
     await guest.reload();
-    await expect(guest.getByText('已开局，座位已锁定。')).toBeVisible();
+    await expect(guest.getByRole('button', { name: '退出游戏' })).toBeVisible();
 
     await admin.getByRole('button', { name: '停用', exact: true }).click();
     for (const member of [page, guest]) {
@@ -137,7 +149,7 @@ test('two sessions match, prepare, lock seats and exit on administrator disable'
       await expect(member.getByText('还没有开放的游戏。')).toBeVisible();
     }
   } finally {
-    await guest.close();
+    await guestContext.close();
     await admin.close();
   }
 });
@@ -154,12 +166,12 @@ test('private invite excludes public matching and survives guest-to-account logi
     const permissions = friend.getByRole('checkbox', { name: '允许游客加入其他玩家的房间' });
     await permissions.uncheck();
     await friend.getByRole('button', { name: '保存平台设置' }).click();
-    await expect(friend.locator('.app-notice')).toHaveText('平台设置已保存。');
+    await expect(friend.locator('.app-notice').filter({ hasText: '平台设置已保存。' })).toHaveCount(1);
     await friend.context().clearCookies();
 
     await page.goto(`${fixture.origin}/${fixtureGame.id}/lobby`);
     await enterGuest(page);
-    await page.getByRole('link', { name: '创建房间' }).click();
+    await page.getByRole('button', { name: '创建房间' }).click();
     await page.getByRole('textbox', { name: '房间名称' }).fill(roomName);
     const visibility = page.getByRole('button', { name: /可见范围/ });
     await visibility.focus();
@@ -169,7 +181,7 @@ test('private invite excludes public matching and survives guest-to-account logi
     await options.press('End');
     await options.press('Enter');
     await expect(visibility).toBeFocused();
-    await page.getByRole('button', { name: '创建房间' }).click();
+    await page.getByRole('dialog', { name: '创建房间' }).getByRole('button', { name: '创建房间' }).click();
     await expect(page.getByRole('heading', { name: roomName })).toBeVisible();
     const roomUrl = page.url();
     await page.getByRole('button', { name: '生成邀请链接' }).click();
@@ -182,7 +194,7 @@ test('private invite excludes public matching and survives guest-to-account logi
     await expectWithinViewport(page);
 
     await friend.goto(`${fixture.origin}/${fixtureGame.id}/lobby`);
-    await expect(friend.getByRole('heading', { name: `${fixtureGame.name}大厅` })).toBeVisible();
+    await expect(friend.getByRole('heading', { name: `${fixtureGame.name} - 游戏大厅` })).toBeVisible();
     await expect(friend.getByText(roomName)).toHaveCount(0);
     await friend.goto(invite);
     await friend.getByRole('button', { name: '接受邀请', exact: true }).click();
@@ -232,7 +244,7 @@ test('private invite excludes public matching and survives guest-to-account logi
   }
 });
 
-test('switches accounts on a public continuation link and returns the original seat', async ({ page, browser, isMobile }) => {
+test('switches accounts on an active room link and automatically returns to the original seat', async ({ page, browser, isMobile }) => {
   const friend = await browser.newPage({ viewport: page.viewportSize()!, isMobile, hasTouch: isMobile });
   const origin = fixture.origin;
   try {
@@ -240,9 +252,9 @@ test('switches accounts on a public continuation link and returns the original s
     const other = await seedOtherAccount();
     await page.goto(`${origin}/${fixtureGame.id}/lobby`);
     await enterGuest(page);
-    await page.getByRole('link', { name: '创建房间' }).click();
-    await page.getByRole('spinbutton', { name: '座位数' }).fill('2');
     await page.getByRole('button', { name: '创建房间' }).click();
+    await page.getByRole('spinbutton', { name: '座位数' }).fill('2');
+    await page.getByRole('dialog', { name: '创建房间' }).getByRole('button', { name: '创建房间' }).click();
     const waitingLink = await page.getByRole('textbox', { name: '邀请链接' }).inputValue();
     await friend.goto(`${origin}/login`);
     await signIn(friend);
@@ -251,10 +263,7 @@ test('switches accounts on a public continuation link and returns the original s
     await friend.getByRole('button', { name: '加入房间', exact: true }).click();
     await friend.getByRole('button', { name: '准备', exact: true }).click();
     await page.getByRole('button', { name: '开始游戏' }).click();
-    await page.getByRole('button', { name: '暂停并保存' }).click();
-    await page.getByRole('button', { name: '重开房间' }).click();
-    await expect(page.getByRole('textbox', { name: '续局邀请链接' })).toHaveValue(waitingLink);
-    await expect(page.getByRole('textbox', { name: '续局邀请码' })).toHaveCount(0);
+    await expect(friend.getByRole('button', { name: '退出游戏' })).toBeVisible();
     await friend.goto(`${origin}/account`);
     await friend.getByRole('button', { name: '退出登录' }).click();
     await expect(friend).toHaveURL(`${origin}/`);
@@ -265,9 +274,8 @@ test('switches accounts on a public continuation link and returns the original s
     await expect(friend.getByRole('alert')).toHaveText('没有可访问的房间。');
     await friend.getByRole('button', { name: '切换账号' }).click();
     await signIn(friend);
-    await friend.getByRole('button', { name: '返回原座' }).click();
     await expect(friend).toHaveURL(waitingLink.replace('/room/', '/game/'));
-    await expect(page.getByText('已回席 2 / 2 人')).toBeVisible();
+    await expect(friend.getByRole('button', { name: '退出游戏' })).toBeVisible();
   } finally {
     await friend.close();
   }
@@ -297,9 +305,9 @@ test('restores a room stream after a failed handshake and stops on disable', asy
     });
     await page.goto(`${fixture.origin}/${fixtureGame.id}/lobby`);
     await enterGuest(page);
-    await page.getByRole('link', { name: '创建房间' }).click();
-    await page.getByRole('textbox', { name: '房间名称' }).fill('断线重连');
     await page.getByRole('button', { name: '创建房间' }).click();
+    await page.getByRole('textbox', { name: '房间名称' }).fill('断线重连');
+    await page.getByRole('dialog', { name: '创建房间' }).getByRole('button', { name: '创建房间' }).click();
     await expect(page.getByText('连接中断，正在重连…')).toBeVisible();
     expect(connections).toHaveLength(1);
 

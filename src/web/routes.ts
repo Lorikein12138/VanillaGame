@@ -1,13 +1,24 @@
+import type { MatchBinding } from '../shared/platform.ts';
+
 export const gameUrl = (id: string) => `/${encodeURIComponent(id)}/lobby`;
-export const createRoomUrl = (gameId: string) => `${gameUrl(gameId)}/create`;
 export const roomUrl = (gameId: string, number: string, started = false) =>
   `/${encodeURIComponent(gameId)}/${started ? 'game' : 'room'}/${encodeURIComponent(number)}`;
 export const privateInviteUrl = (gameId: string, number: string, code: string) =>
   `${roomUrl(gameId, number)}/${encodeURIComponent(code)}`;
 export const resultsUrl = (id: string) => `/results/${encodeURIComponent(id)}`;
 
+export function matchQuery({ matchId, presenceGeneration }: MatchBinding) {
+  return new URLSearchParams({ matchId, presenceGeneration: String(presenceGeneration) }).toString();
+}
+
 export function canonicalPage(url: URL) {
   if (url.pathname === '/') resolveLegacyPage(url);
+  if (/^\/[^/]+\/lobby\/create$/.test(url.pathname)) url.pathname = url.pathname.slice(0, -'/create'.length);
+  if (url.pathname === '/invite/resume') {
+    url.pathname = '/';
+    url.search = '';
+    url.hash = '';
+  }
   if (/^\/(?:my-)?matches\/?$/.test(url.pathname)) url.pathname = '/matches';
   if (url.pathname === '/account') {
     const destination = url.hash === '#my-rooms-heading' ? '/matches' : url.hash === '#results-heading' ? '/results' : null;
@@ -43,7 +54,7 @@ function resolveLegacyPage(url: URL) {
       query.delete('player');
       break;
     case 'create':
-      path = createRoomUrl(query.get('game') || 'missing');
+      path = gameUrl(query.get('game') || 'missing');
       query.delete('game');
       break;
     default:

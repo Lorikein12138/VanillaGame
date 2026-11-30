@@ -25,7 +25,6 @@ export function optionModules(defaultVersion = '2') {
     return defineGame<z.infer<typeof stateSchema>, never>(
       { id: optionGameId, version, default: version === defaultVersion, name: '玩法验收模块', minPlayers: 1, maxPlayers: 3 }, {
       options,
-      crossSession: { absence: 'wait-for-return', restore: (state) => ({ ...state, restores: state.restores + 1 }) },
       parseState: (state) => stateSchema.parse(state),
       parseMove: () => undefined,
       setup: ({ options }) => stateSchema.parse({ ...options, restores: 0 }),

@@ -23,7 +23,6 @@ const fixtureState = z.strictObject({
 const countMove = z.strictObject({ operation: z.literal('count'), step: z.literal(1) });
 
 export const roomFixtureModules = [olderFixtureGame, fixtureGame].map((game) => defineGame(game, {
-  crossSession: { absence: 'wait-for-return' },
   parseState: (state) => fixtureState.parse(state),
   parseMove: (move) => countMove.safeParse(move).data,
   setup: ({ seats, random }) => ({

@@ -17,7 +17,6 @@ const moveShape = z.discriminatedUnion('operation', [
 ]);
 
 export const cardPlayModule = defineGame(cardGame, {
-  crossSession: { absence: 'wait-for-return' },
   parseState: (state) => stateShape.parse(state),
   parseMove: (move) => moveShape.safeParse(move).data,
   setup: () => ({ played: [], tidied: 0 }),

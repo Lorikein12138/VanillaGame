@@ -30,16 +30,21 @@ export async function api<T>(path: string, method = 'GET', body?: object, signal
 }
 
 export function useQuery<T>(path: string) {
-  const [state, setState] = useState<{ data?: T; error?: string }>({});
+  const [state, setState] = useState<{ data?: T; error?: string; loading: boolean }>({ loading: true });
+  const [request, setRequest] = useState(0);
+  const reload = useCallback(() => {
+    setState((current) => ({ data: current.data, loading: true }));
+    setRequest((previous) => previous + 1);
+  }, []);
   useEffect(() => {
     let active = true;
     api<T>(path).then(
-      (data) => { if (active) setState({ data }); },
-      (error: unknown) => { if (active) setState({ error: errorText(error) }); },
+      (data) => { if (active) setState({ data, loading: false }); },
+      (error: unknown) => { if (active) setState({ error: errorText(error), loading: false }); },
     );
     return () => { active = false; };
-  }, [path]);
-  return state;
+  }, [path, request]);
+  return { ...state, reload };
 }
 
 export function errorText(error: unknown) {

@@ -114,6 +114,18 @@ button.risk-deck { outline: 1px solid #f9db85; outline-offset: 2px; }
 button.risk-deck:focus-visible { outline: 3px solid #f9db85; outline-offset: 3px; }
 button.risk-deck:not(:disabled):hover { filter: brightness(1.18); }
 .risk-empty-card { align-self: center; font-size: clamp(.7rem, 3cqi, .94rem); }
+.risk-last-drawer {
+  position: absolute;
+  inset: 0 0 auto;
+  overflow: hidden;
+  padding: 1px 3px;
+  background: #233327;
+  color: var(--risk-paper);
+  font-size: clamp(.65rem, 2.6cqi, .9rem);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .risk-settle { padding-inline: 7px; min-width: 44px; white-space: nowrap; }
 
 .risk-hand-seat {

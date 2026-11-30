@@ -73,7 +73,7 @@ test('game directory, collapsible navigation and independent guest pages without
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 
     await cover.click();
-    await expect(page.getByRole('heading', { name: `${fixtureGame.name}大厅` })).toBeVisible();
+    await expect(page.getByRole('heading', { name: `${fixtureGame.name} - 游戏大厅` })).toBeVisible();
     await expect(page.getByText('当前没有等待加入的公开房间。')).toBeVisible();
     await expect(page.getByText('其他游戏的公开房')).toHaveCount(0);
     await expect(page.getByRole('button', { name: '快速匹配' })).toHaveCSS('min-height', '44px');
@@ -87,7 +87,7 @@ test('game directory, collapsible navigation and independent guest pages without
     const longName = '长昵称'.repeat(10);
     await nickname.fill(longName);
     await nickname.press('Enter');
-    await expect(page.locator('.app-notice')).toHaveText('资料已保存。');
+    await expect(page.locator('.app-notice').filter({ hasText: '资料已保存。' })).toHaveCount(1);
     await expect(page.getByText('暂无对局记录。')).toHaveCount(0);
     await expect(page.getByRole('heading', { name: '我的房间' })).toHaveCount(0);
     await expect(page.getByRole('checkbox')).toHaveCount(0);
@@ -97,7 +97,7 @@ test('game directory, collapsible navigation and independent guest pages without
     await expectWithinViewport(page);
     await nav.getByRole('link', { name: '对局' }).click();
     await expect(page).toHaveURL(origin + '/matches');
-    await expect(page.getByRole('heading', { name: '待续对局' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '我的房间' })).toBeVisible();
     await expect(page.getByRole('heading', { name: '个人资料' })).toHaveCount(0);
     await nav.getByRole('link', { name: '战绩' }).click();
     await expect(page).toHaveURL(origin + '/results');
@@ -109,7 +109,7 @@ test('game directory, collapsible navigation and independent guest pages without
     await expect(page.getByRole('heading', { name: '我的战绩' })).toBeVisible();
     await nav.getByRole('link', { name: '主页', exact: true }).click();
     await cover.click();
-    await expect(page.getByText(`欢迎回来，${longName}。`)).toBeVisible();
+    await expect(page.getByRole('button', { name: '创建房间' })).toBeVisible();
     expect(documents).toEqual(['/']);
     expect(guestRequests).toBe(1);
     for (const chunk of ['lobby', 'account', 'my-matches', 'results-page']) {
@@ -174,7 +174,7 @@ test('serializes a pending guest request and account login across tabs', async (
   }
 });
 
-test('a late room creation does not redirect a newer visit to the same page', async ({ page }) => {
+test('a late room creation does not redirect a newer visit to the same page', async ({ page, isMobile }) => {
   const fixture = await startRoomFixture(true);
   const saved = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -192,20 +192,25 @@ test('a late room creation does not redirect a newer visit to the same page', as
         await response.dispose();
       }
     });
-    const createPath = fixture.origin + '/' + fixtureGame.id + '/lobby/create';
-    await page.goto(createPath);
-    await page.getByRole('textbox', { name: '房间名称' }).fill('延迟响应的房间');
+    const lobbyPath = fixture.origin + '/' + fixtureGame.id + '/lobby';
+    await page.goto(lobbyPath + '/create');
+    await expect(page).toHaveURL(lobbyPath);
+    await page.getByRole('link', { name: 'VanillaGame' }).click();
+    await page.getByRole('link', { name: fixtureGame.name }).click();
     await page.getByRole('button', { name: '创建房间' }).click();
+    await page.getByRole('textbox', { name: '房间名称' }).fill('延迟响应的房间');
+    await page.getByRole('dialog', { name: '创建房间' }).getByRole('button', { name: '创建房间' }).click();
     await saved.promise;
-    await page.getByRole('navigation').getByRole('link', { name: '账户' }).click();
-    await expect(page.getByRole('heading', { name: '我的账户' })).toBeVisible();
     await page.goBack();
-    await expect(page.getByRole('heading', { name: '创建房间' })).toBeVisible();
+    await expect(page).toHaveURL(fixture.origin + '/');
+    await page.getByRole('link', { name: fixtureGame.name }).click();
+    await expect(page.getByRole('button', { name: '创建房间' })).toBeVisible();
     const created = page.waitForResponse((response) => response.url().endsWith('/api/rooms') && response.request().method() === 'POST');
     release.resolve();
     await (await created).finished();
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    await expect(page).toHaveURL(createPath);
+    await expect(page).toHaveURL(lobbyPath);
+    if (isMobile) await page.getByRole('button', { name: '展开导航' }).click();
     await page.getByRole('navigation').getByRole('link', { name: '对局' }).click();
     await expect(page.getByText('延迟响应的房间')).toBeVisible();
   } finally {
@@ -287,16 +292,17 @@ test('admin dropdown supports themed options, keyboard and touch at every width'
   await page.getByRole('button', { name: '登录' }).click();
   await page.getByRole('link', { name: '管理后台' }).click();
   await expect(page.getByRole('heading', { name: '游客权限和会话期限' })).toBeVisible();
-  const retention = page.getByRole('spinbutton', { name: '暂停对局（小时）' });
+  await expect(page.getByRole('spinbutton', { name: '暂停对局（小时）' })).toHaveCount(0);
+  const retention = page.getByRole('spinbutton', { name: '游客会话（小时）' });
   const existingRetention = await retention.inputValue();
   await retention.fill('24');
   await page.getByRole('button', { name: '保存平台设置' }).click();
-  await expect(page.locator('.app-notice')).toHaveText('平台设置已保存。');
+  await expect(page.locator('.app-notice').filter({ hasText: '平台设置已保存。' })).toHaveCount(1);
   await page.reload();
   await expect(retention).toHaveValue('24');
   await retention.fill(existingRetention);
   await page.getByRole('button', { name: '保存平台设置' }).click();
-  await expect(page.locator('.app-notice')).toHaveText('平台设置已保存。');
+  await expect(page.locator('.app-notice').filter({ hasText: '平台设置已保存。' })).toHaveCount(1);
   await expect(page.getByRole('button', { name: '发送测试邮件' })).toBeDisabled();
   await expect(page.getByRole('checkbox', { name: '启用 SMTP' })).toHaveCSS('border-radius', '5px');
 

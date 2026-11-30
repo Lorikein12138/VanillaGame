@@ -1,4 +1,4 @@
-export const riskGame = { id: 'risk-300', name: '险点300', version: '1', default: true, minPlayers: 2, maxPlayers: 8 } as const;
+export const riskGame = { id: 'risk-300', name: '再探一步', version: '1', default: true, minPlayers: 2, maxPlayers: 8 } as const;
 export const riskSpecials = { bomb: '炸弹', freeze: '冰冻', settle: '结算', shield: '保护' } as const;
 export type RiskSpecial = keyof typeof riskSpecials;
 export type RiskCard = number | RiskSpecial;
@@ -25,6 +25,7 @@ export interface RiskTable {
   winnerId: string | null;
   pending: Exclude<RiskSpecial, 'shield'> | null;
   lastCard: RiskCard | null;
+  lastDrawActorId?: string;
   event: string;
   seats: RiskSeat[];
 }

@@ -1,7 +1,7 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { GameSummary, Player } from '../shared/platform.ts';
+import type { Player } from '../shared/platform.ts';
 import type { AuthView } from './auth-page.tsx';
 import { Feedback, Page } from './components.tsx';
 import { NavIcon } from './nav-icon.tsx';
@@ -15,14 +15,12 @@ import './styles.css';
 
 const GameDirectory = lazy(() => import('./game-directory.tsx').then((page) => ({ default: page.GameDirectory })));
 const GameLobby = lazy(() => import('./lobby.tsx').then((page) => ({ default: page.GameLobby })));
-const Lobby = lazy(() => import('./lobby.tsx').then((page) => ({ default: page.Lobby })));
 const AdminPage = lazy(() => import('./admin.tsx').then((page) => ({ default: page.AdminPage })));
 const AccountPage = lazy(() => import('./account.tsx').then((page) => ({ default: page.AccountPage })));
 const MyMatchesPage = lazy(() => import('./my-matches.tsx').then((page) => ({ default: page.MyMatchesPage })));
 const OwnResultsPage = lazy(() => import('./results-page.tsx').then((page) => ({ default: page.OwnResultsPage })));
 const ResultsPage = lazy(() => import('./results-page.tsx').then((page) => ({ default: page.ResultsPage })));
 const AuthPage = lazy(() => import('./auth-page.tsx').then((page) => ({ default: page.AuthPage })));
-const CreateRoomPage = lazy(() => import('./rooms.tsx').then((page) => ({ default: page.CreateRoomPage })));
 const InvitePage = lazy(() => import('./rooms.tsx').then((page) => ({ default: page.InvitePage })));
 const RoomAddressPage = lazy(() => import('./rooms.tsx').then((page) => ({ default: page.RoomAddressPage })));
 const RoomPage = lazy(() => import('./rooms.tsx').then((page) => ({ default: page.RoomPage })));
@@ -177,7 +175,6 @@ function App() {
   const authView = authViews.find((view) => path === '/' + view);
   const { player, loading, error, onPlayer, retry } = useAppSession();
   const visited = useRef(url.href);
-  const renderLobby = (game: GameSummary) => <Lobby game={game} player={player} />;
   const routeKey = roomRoute ? 'room:' + gameId + ':' + roomNumber : path + url.search;
   const credentialHash = authView === 'verify' || authView === 'reset' || routeRoot === 'invite' ? url.hash : '';
   const sessionWait = <p role="status" className="route-status">正在读取会话…</p>;
@@ -190,17 +187,16 @@ function App() {
     : <ResultsPage key={player?.id} playerId={pathSegment(routeKind)} />;
   else if (authView) content = loading ? sessionWait : <AuthPage view={authView} player={player} onLogin={onPlayer} />;
   else if (path === '/console') content = <AdminPage player={player} loading={loading} />;
-  else if (gameId && routeKind === 'lobby' && routeTarget === 'create' && !inviteCode) content = <CreateRoomPage gameId={gameId} player={player} loading={loading} />;
   else if (gameId && routeKind === 'lobby' && routeTarget === 'invite' && !inviteCode) content = <InvitePage gameId={gameId} player={player} loading={loading} onPlayer={onPlayer} />;
   else if (gameId && routeKind === 'lobby' && !routeTarget) content = <GameLobby gameId={gameId} player={player} />;
-  else if (path === '/invite' || path === '/invite/resume') content = <InvitePage returning={path === '/invite/resume'} player={player} loading={loading} onPlayer={onPlayer} />;
+  else if (path === '/invite') content = <InvitePage player={player} loading={loading} onPlayer={onPlayer} />;
   else if (gameId && roomNumber && routeKind === 'room' && inviteCode && !extra) {
     content = <InvitePage gameId={gameId} roomNumber={roomNumber} inviteCode={pathSegment(inviteCode)} player={player} loading={loading} onPlayer={onPlayer} />;
   } else if (roomRoute) {
-    content = <RoomAddressPage gameId={gameId} number={roomNumber} player={player} loading={loading} onPlayer={onPlayer} renderLobby={renderLobby} />;
+    content = <RoomAddressPage gameId={gameId} number={roomNumber} player={player} loading={loading} onPlayer={onPlayer} />;
   } else if (legacyRoomId) {
     content = loading ? sessionWait
-      : player ? <RoomPage key={player.id} id={legacyRoomId} player={player} renderLobby={renderLobby} />
+      : player ? <RoomPage key={player.id} id={legacyRoomId} player={player} />
         : <Page title="房间"><div className="panel form-panel"><p>请用有座位的原身份进入房间。</p><a href="/login">登录账号</a></div></Page>;
   } else if (path === '/account' || path === '/matches' || path === '/results') {
     content = loading ? sessionWait : player && (path === '/account' ? <AccountPage key={player.id} player={player} onPlayer={onPlayer} />

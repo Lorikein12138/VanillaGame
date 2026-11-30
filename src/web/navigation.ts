@@ -43,7 +43,7 @@ function onClick(event: MouseEvent) {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   const link = (event.target instanceof Element ? event.target.closest('a[href]') : null);
   if (!(link instanceof HTMLAnchorElement) || (link.target && link.target !== '_self') || link.hasAttribute('download')
-    || link.relList.contains('external') || link.getAttribute('href')?.startsWith('#')) return;
+    || link.relList.contains('external') || link.hasAttribute('data-document-navigation') || link.getAttribute('href')?.startsWith('#')) return;
   const url = new URL(link.href);
   if (url.origin !== location.origin || !applicationPage.test(url.pathname)) return;
   event.preventDefault();

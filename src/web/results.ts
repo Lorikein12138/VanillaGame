@@ -1,5 +1,6 @@
 import { resultOutcomes } from '../shared/platform.ts';
 import type { Result } from '../shared/platform.ts';
+import { riskGame } from '../shared/risk-300.ts';
 
 export const outcomeLabels: Record<Result['outcome'], string> = {
   win: '胜利', loss: '落败', draw: '平局', completed: '已完成',
@@ -20,7 +21,8 @@ function isResult(value: unknown): value is Result {
 export function localResults(playerId: string): Result[] {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(key(playerId)) ?? 'null');
-    return Array.isArray(stored) ? stored.slice(0, localResultLimit).filter(isResult) : [];
+    return Array.isArray(stored) ? stored.slice(0, localResultLimit).filter(isResult).map((result) => result.gameId === riskGame.id
+      ? { ...result, gameName: riskGame.name } : result) : [];
   } catch {
     return [];
   }

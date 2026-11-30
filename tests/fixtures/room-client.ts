@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import type { RoomView, Session } from '../../src/shared/platform.ts';
+import type { MatchBinding, RoomView, Session } from '../../src/shared/platform.ts';
 
 export function client(origin: string) {
   let cookie = '';
@@ -18,9 +18,12 @@ export function client(origin: string) {
     assert.equal(response.status, 200);
     return (await response.json() as Session).player!;
   }
-  async function* events(id: string, generation: number, signal: AbortSignal, epoch?: number) {
+  async function* events(id: string, generation: number, signal: AbortSignal, binding?: MatchBinding) {
     const url = new URL(`/api/rooms/${id}/events?generation=${generation}`, origin);
-    if (epoch !== undefined) url.searchParams.set('epoch', String(epoch));
+    if (binding) {
+      url.searchParams.set('matchId', binding.matchId);
+      url.searchParams.set('presenceGeneration', String(binding.presenceGeneration));
+    }
     const response = await fetch(url, {
       headers: { cookie }, signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
     });

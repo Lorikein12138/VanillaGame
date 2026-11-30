@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ComponentType } from 'react';
 import { createPortal } from 'react-dom';
 import type { GameView, JsonValue, MatchDecision, RoomView } from '../shared/platform.ts';
@@ -6,8 +6,8 @@ import { riskGame } from '../shared/risk-300.ts';
 import { ApiError, api, useTask } from './api.ts';
 import { CardActions, CardPlay } from './card-play.tsx';
 import { Feedback, focusSection } from './components.tsx';
-import { outcomeLabels, rememberResult } from './results.ts';
 import { RiskPanel, RiskRound, RiskScores } from './risk-300.tsx';
+import { matchQuery } from './routes.ts';
 
 export interface GamePanelProps {
   view: GameView;
@@ -47,6 +47,8 @@ function DefaultGamePanel({ view, revision, submit, busy }: GamePanelProps) {
 
 interface PendingMove {
   action: 'move';
+  matchId: string;
+  presenceGeneration: number;
   commandId: string;
   expectedRevision: number;
   move: JsonValue;
@@ -66,7 +68,7 @@ interface VersionedCommand {
   expectedRevision: number;
 }
 
-export function useMatchCommand<Command extends VersionedCommand, Response>(
+function useMatchCommand<Command extends VersionedCommand, Response>(
   room: RoomView, update: (snapshot: RoomView) => void, onResult: (result: Response) => void,
 ) {
   const task = useTask();
@@ -90,7 +92,9 @@ export function useMatchCommand<Command extends VersionedCommand, Response>(
             commandState.current.pending = undefined;
             setPending(undefined);
             if (error.code === 'STALE_REVISION') {
-              await api<RoomView>(`/rooms/${room.id}`).then(update).catch(() => {});
+              const matchId = room.match!.id;
+              const query = matchQuery({ matchId, presenceGeneration: room.viewerPresenceGeneration });
+              await api<RoomView>(`/rooms/${room.id}?${query}`).then(update).catch(() => {});
             }
             throw error;
           }
@@ -117,29 +121,22 @@ export function useMatchCommand<Command extends VersionedCommand, Response>(
 
 export function MatchPanel({ room, match, receivedAt, update, roundTarget, scoresTarget }: {
   room: RoomView;
-  match: NonNullable<RoomView['match']>;
+  match: Extract<RoomView['match'], { status: 'active' }>;
   receivedAt: number;
   update(snapshot: RoomView): void;
   roundTarget: HTMLElement | null;
   scoresTarget: HTMLElement | null;
 }) {
   const task = useMatchCommand<PendingMove, RoomView>(room, update, update);
-  const result = match.status === 'finished' ? match.result : undefined;
-  const recordLocally = match.status === 'finished' && match.recordLocally;
-
-  useEffect(() => {
-    if (result && recordLocally) rememberResult(room.viewerId, result);
-  }, [room.viewerId, result, recordLocally]);
-
   function submit(move: JsonValue) {
-    if (match.status === 'active') task.submit({ action: 'move', move });
+    task.submit({ action: 'move', matchId: match.id, presenceGeneration: room.viewerPresenceGeneration, move });
   }
 
   const presentation = gamePanelFor(room.game);
   const GamePanel = presentation?.panel ?? DefaultGamePanel;
   const props = {
-    view: match.view, revision: room.revision, room, receivedAt, decision: match.status === 'active' ? match.decision : undefined,
-    submit, busy: task.busy || !!task.pending || match.status === 'finished',
+    view: match.view, revision: room.revision, room, receivedAt, decision: match.decision,
+    submit, busy: task.busy || !!task.pending,
   };
   return <>
     <div className="room-table">
@@ -152,13 +149,9 @@ export function MatchPanel({ room, match, receivedAt, update, roundTarget, score
         <Feedback error={task.error} />
         <GamePanel {...props} />
         {task.pending && !task.busy && <button className="soft-button match-retry" type="button" onClick={task.retry}>重试操作</button>}
-        {result && !presentation && <p role="status">本局{outcomeLabels[result.outcome]}</p>}
       </section>
     </div>
-    {presentation && roundTarget && createPortal(<>
-      <presentation.round {...props} />
-      {result && <p className="match-result" role="status">本局{outcomeLabels[result.outcome]}</p>}
-    </>, roundTarget)}
+    {presentation && roundTarget && createPortal(<presentation.round {...props} />, roundTarget)}
     {presentation && scoresTarget && createPortal(<presentation.scores {...props} />, scoresTarget)}
   </>;
 }

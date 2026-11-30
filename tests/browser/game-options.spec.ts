@@ -6,7 +6,7 @@ import { startRoomFixture } from '../fixtures/rooms.ts';
 
 async function enter(page: Page, lobby: string) {
   await page.goto(`${lobby}/${optionGameId}/lobby`);
-  await expect(page.getByText(/欢迎回来，游客/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '创建房间' })).toBeVisible();
 }
 
 test('saves room options from mobile and keyboard controls and updates the other seat before readiness', async ({ page, browser, isMobile }) => {
@@ -26,8 +26,8 @@ test('saves room options from mobile and keyboard controls and updates the other
   try {
     await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [optionGameId]);
     await Promise.all([enter(page, lobby), enter(friend, lobby)]);
-    await page.getByRole('link', { name: '创建房间' }).click();
     await page.getByRole('button', { name: '创建房间' }).click();
+    await page.getByRole('dialog', { name: '创建房间' }).getByRole('button', { name: '创建房间' }).click();
     await expect(editor).toBeVisible();
     const number = new URL(page.url()).pathname.split('/').at(-1);
     const { roomId } = await page.request.get(`${lobby}/api/room-directory/${optionGameId}/${number}`).then((response) => response.json());
@@ -114,7 +114,7 @@ test('saves room options from mobile and keyboard controls and updates the other
     await rounds.fill('8');
     if (isMobile) await save.tap();
     else await save.click();
-    await expect(page.locator('.app-notice')).toHaveText('游戏设置已保存。');
+    await expect(page.locator('.app-notice').filter({ hasText: '游戏设置已保存。' })).toHaveCount(1);
     await expect(selected(friend)).toContainText('8');
     await expect(ready).toBeVisible();
     await expect(begin).toBeDisabled();

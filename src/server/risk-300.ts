@@ -10,7 +10,8 @@ const targetCard = z.enum(['bomb', 'freeze', 'settle']);
 const card = z.union([numberCard, targetCard, z.literal('shield')]);
 const noticeHistoryLimit = 64;
 const noticeState = z.strictObject({
-  id: z.number().int().positive(), recipient: z.string(),
+  id: z.number().int().positive(), recipient: z.string().optional(),
+  actorId: z.string().optional(), targetId: z.string().optional(),
   kind: z.enum(['draw', 'protected', 'busted', 'shield', 'shield-repeat', 'special', 'bombed', 'frozen',
     'settled', 'timed-settlement', 'deck-settlement', 'forced-settlement']),
   value: z.union([z.number().int().nonnegative(), targetCard]).optional(),
@@ -23,7 +24,7 @@ const seatState = z.strictObject({
 const stateSchema = z.strictObject({
   round: z.number().int().positive(), start: z.number().int().nonnegative(), current: z.number().int().nonnegative(),
   players: z.array(seatState).min(2).max(8), deck: z.array(card), pending: targetCard.nullable(),
-  winner: z.number().int().nonnegative().nullable(), lastCard: card.nullable(), event: z.string(),
+  winner: z.number().int().nonnegative().nullable(), lastCard: card.nullable(), lastDrawActorId: z.string().optional(), event: z.string(),
   notices: z.array(noticeState).max(noticeHistoryLimit).optional(),
 });
 const moveSchema = z.discriminatedUnion('type', [
@@ -82,10 +83,11 @@ function availableTargets(state: State, type: TargetCard) {
   });
 }
 
-function notify(state: State, recipient: string, kind: Notice['kind'], value?: Notice['value']) {
+function notify(state: State, actorId: string, kind: Notice['kind'], value?: Notice['value'], targetId?: string) {
   const history = state.notices ?? [];
   state.notices = [...history.slice(1 - noticeHistoryLimit), {
-    id: (history.at(-1)?.id ?? 0) + 1, recipient, kind, ...(value === undefined ? {} : { value }),
+    id: (history.at(-1)?.id ?? 0) + 1, actorId, kind,
+    ...(value === undefined ? {} : { value }), ...(targetId === undefined ? {} : { targetId }),
   }];
 }
 
@@ -96,7 +98,8 @@ function bank(state: State, index: number, reason: Settlement, ring: readonly Ga
   player.status = 'banked';
   player.frozen = false;
   state.event = `${seatText(ring, index)}结算 ${player.roundPoints} 分。`;
-  notify(state, ring[index].id, reason, player.roundPoints);
+  if (reason === 'forced-settlement') notify(state, ring[state.current].id, reason, player.roundPoints, ring[index].id);
+  else notify(state, ring[index].id, reason, player.roundPoints);
   if (player.score >= riskGoal) state.winner = index;
 }
 
@@ -141,6 +144,7 @@ function draw(state: State, ring: readonly GameSeat[]) {
   state.lastCard = value;
   const name = seatText(ring, state.current);
   const recipient = ring[state.current].id;
+  state.lastDrawActorId = recipient;
   if (typeof value === 'number') {
     if (!player.numbers.includes(value)) {
       player.numbers.push(value);
@@ -175,10 +179,10 @@ function useTarget(state: State, type: TargetCard, index: number, ring: readonly
   if (type === 'bomb') {
     player.numbers = [];
     player.shield = false;
-    notify(state, ring[index].id, 'bombed');
+    notify(state, ring[state.current].id, 'bombed', undefined, ring[index].id);
   } else if (type === 'freeze') {
     player.frozen = true;
-    notify(state, ring[index].id, 'frozen');
+    notify(state, ring[state.current].id, 'frozen', undefined, ring[index].id);
   } else bank(state, index, 'forced-settlement', ring);
 }
 
@@ -186,10 +190,19 @@ function chooseAi(table: RiskTable, actions: MatchAction[], actor: GameSeat, ran
   const own = table.seats.find(({ id }) => id === actor.id)!;
   if (table.pending) {
     const targets = table.seats.filter(({ id }) => actions.some((action) => action.id === `target:${id}`));
+    const threat = (seat: RiskTable['seats'][number]) => {
+      const projected = seat.score + seat.potential + seat.bonus;
+      return projected + (projected >= riskGoal ? riskGoal : 0);
+    };
     const target = [...targets].sort((a, b) => {
-      if (table.pending === 'settle') return Number(a.score + a.potential >= riskGoal) - Number(b.score + b.potential >= riskGoal)
-        || a.potential - b.potential || b.score - a.score;
-      return (b.score + b.potential * 2) - (a.score + a.potential * 2);
+      if (table.pending === 'settle') {
+        return Number(a.score + a.potential >= riskGoal) - Number(b.score + b.potential >= riskGoal)
+          || (b.bonus + b.numbers.length * 2 + Number(b.shield) * 2 - b.potential)
+            - (a.bonus + a.numbers.length * 2 + Number(a.shield) * 2 - a.potential)
+          || threat(b) - threat(a);
+      }
+      const handRisk = (seat: RiskTable['seats'][number]) => seat.potential + seat.bonus + Number(seat.shield) * 4;
+      return threat(b) - threat(a) + handRisk(b) - handRisk(a);
     })[0];
     return { type: 'target', playerId: target.id };
   }
@@ -200,7 +213,6 @@ function chooseAi(table: RiskTable, actions: MatchAction[], actor: GameSeat, ran
 }
 
 export const riskModule = defineGame<State, Move>(riskGame, {
-  crossSession: { absence: 'wait-for-return' },
   automation: {
     decision(state, seats) {
       if (state.winner === null) return { actorId: ordered(seats)[state.current].id, seconds: riskDecisionSeconds };
@@ -255,7 +267,7 @@ export const riskModule = defineGame<State, Move>(riskGame, {
       }
     }
     const details: RiskTable = {
-      round: state.round, opening, actorId, remaining: state.deck.length, lastCard: state.lastCard,
+      round: state.round, opening, actorId, remaining: state.deck.length, lastCard: state.lastCard, lastDrawActorId: state.lastDrawActorId,
       pending: state.pending, winnerId: state.winner === null ? null : ring[state.winner].id, event: state.event,
       seats: state.players.map((player, index) => ({
         id: ring[index].id, numbers: player.numbers, frozen: player.frozen, shield: player.shield, score: player.score,
@@ -265,7 +277,12 @@ export const riskModule = defineGame<State, Move>(riskGame, {
     return {
       summary: details.winnerId ? `${seatText(ring, state.winner!)}获胜。` : actor.id === actorId ? '轮到你行动。' : `等待${seatText(ring, state.current)}行动。`,
       actions, details: { ...details, seats: details.seats.map((seat) => ({ ...seat })) },
-      notices: state.notices?.filter(({ recipient }) => recipient === actor.id).map(({ id, kind, value }) => ({ id, kind, value })),
+      notices: state.notices?.filter(({ recipient }) => recipient === undefined || recipient === actor.id)
+        .map(({ id, kind, value, actorId, targetId }) => ({ id, kind,
+          ...(value === undefined ? {} : { value }),
+          ...(actorId === undefined ? {} : { actorId }),
+          ...(targetId === undefined ? {} : { targetId }),
+        })),
     };
   },
   getResult(state, seats) {

@@ -1,11 +1,118 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 import type { MyRoom, MyRoomsPage, RoomView } from '../src/shared/platform.ts';
+import { createGameCatalog } from '../src/server/games.ts';
+import { acquirePresence } from '../src/server/room-automation.ts';
 import { roomInviteDigest } from '../src/server/room-invites.ts';
+import { createRoomService } from '../src/server/rooms.ts';
 import { digestToken, newToken } from '../src/server/security.ts';
 import { client, expectError } from './fixtures/room-client.ts';
 import { fixtureAdmin, fixtureGame, olderFixtureGame, roomFixtureModules, startRoomFixture } from './fixtures/rooms.ts';
+
+test('waiting room expiry hides all entry points, preserves reconnects and clears abandoned seats', { timeout: 25_000 }, async (t) => {
+  const fixture = await startRoomFixture();
+  const { origin, pool } = fixture;
+  const abort = new AbortController();
+  t.after(async () => { abort.abort(); await fixture.close(); });
+  const admin = client(origin);
+  const owner = client(origin);
+  const visitor = client(origin);
+  const ownerPlayer = await owner.guest();
+  await visitor.guest();
+  assert.equal((await admin.request('/auth/login', 'POST', fixtureAdmin)).status, 200);
+  assert.equal((await admin.request(`/admin/games/${fixtureGame.id}`, 'PATCH', { enabled: true })).status, 200);
+  const service = createRoomService(pool, await createGameCatalog(pool, roomFixtureModules));
+  const create = async (name: string, visibility: 'public' | 'private' = 'public') => {
+    const response = await owner.request('/rooms', 'POST', { name, visibility, gameId: fixtureGame.id, capacity: 2 });
+    assert.equal(response.status, 201);
+    return await response.json() as RoomView;
+  };
+  const moveDeadline = (room: RoomView, seconds: number) => pool.query(`UPDATE rooms SET waiting_idle_deadline_at =
+    statement_timestamp() + $2::integer * interval '1 second' WHERE id = $1`, [room.id, seconds]);
+  const hasGrace = async (room: RoomView) => (await pool.query<{ grace: boolean }>(`SELECT waiting_idle_deadline_at
+    BETWEEN statement_timestamp() + interval '4 minutes' AND statement_timestamp() + interval '5 minutes 7 seconds' AS grace
+    FROM rooms WHERE id = $1`, [room.id])).rows[0].grace;
+  const leaseCount = async (room: RoomView) => (await pool.query('SELECT 1 FROM room_presence WHERE room_id = $1', [room.id])).rowCount;
+  const expired = await create('离线公开房');
+  const privateRoom = await create('离线邀请房', 'private');
+  const available = await create('刚创建的房间');
+  assert.equal(await hasGrace(available), true);
+  assert.equal(await leaseCount(available), 0);
+  const { code } = await (await owner.action(privateRoom, { action: 'invite' })).json();
+  await moveDeadline(available, 30);
+  await moveDeadline(privateRoom, -1);
+  await moveDeadline(expired, -1);
+  await acquirePresence(pool, expired.id, ownerPlayer.id, randomUUID(), 0);
+  assert.equal(await leaseCount(expired), 0, 'an expired room cannot be revived by a delayed heartbeat');
+
+  assert.deepEqual((await (await visitor.request('/rooms')).json()).rooms.map(({ id }: RoomView) => id), [available.id]);
+  assert.deepEqual((await (await owner.request('/me/rooms')).json() as MyRoomsPage).rooms.map(({ roomId }) => roomId), [available.id]);
+  await expectError(owner.request(`/room-directory/${expired.game.id}/${expired.number}`), 404, 'ROOM_NOT_FOUND');
+  await expectError(owner.room(expired), 404, 'ROOM_NOT_FOUND');
+  await expectError(owner.action(expired, { action: 'leave' }), 404, 'ROOM_NOT_FOUND');
+  await expectError(visitor.request(`/rooms/${expired.id}/join`, 'POST', {}), 404, 'ROOM_NOT_FOUND');
+  await expectError(visitor.request('/rooms/join-invite', 'POST', { gameId: fixtureGame.id, number: privateRoom.number, code }), 404, 'INVALID_INVITE');
+  const match = await visitor.request('/match', 'POST', { gameId: fixtureGame.id });
+  assert.equal(match.status, 200);
+  assert.equal((await match.json() as RoomView).id, available.id);
+  assert.equal(await hasGrace(available), true, 'a new human holds a seat while opening SSE');
+
+  await moveDeadline(available, 30);
+  const reconnect = owner.events(available.id, available.generation, abort.signal);
+  assert.equal((await reconnect.next()).value?.data.viewerId, ownerPlayer.id);
+  assert.equal(await leaseCount(available), 1, 'waiting games without AI still track human presence');
+  assert.equal(await hasGrace(available), true);
+  await reconnect.return(undefined);
+  assert.equal((await owner.request(`/rooms/${available.id}/join`, 'POST', {})).status, 200);
+
+  // Bound the sweep around work already holding a room lock, and let that work renew the room.
+  const renewing = await create('续租锁定的房间');
+  await moveDeadline(renewing, -1);
+  const lock = await pool.connect();
+  try {
+    await lock.query('BEGIN');
+    await lock.query(`UPDATE rooms SET waiting_idle_deadline_at = clock_timestamp() + interval '5 minutes' WHERE id = $1`, [renewing.id]);
+    assert.deepEqual((await service.closeExpiredWaitingRooms()).sort(), [expired.id, privateRoom.id].sort());
+    await lock.query('COMMIT');
+  } finally {
+    await lock.query('ROLLBACK');
+    lock.release();
+  }
+  assert.deepEqual(await service.closeExpiredWaitingRooms(), []);
+  assert.equal((await owner.room(renewing)).status, 200);
+  assert.deepEqual((await pool.query(`SELECT status, host_id, invitation_digest, revision,
+    EXISTS (SELECT 1 FROM room_members WHERE room_id = rooms.id) AS occupied FROM rooms WHERE id = $1`, [privateRoom.id])).rows,
+  [{ status: 'closed', host_id: null, invitation_digest: null, revision: privateRoom.revision + 2, occupied: false }]);
+
+  const matchLock = await pool.connect();
+  try {
+    await matchLock.query('BEGIN');
+    const { rows: [locked] } = await matchLock.query('SELECT pg_backend_pid() AS pid FROM rooms WHERE id = $1 FOR UPDATE', [renewing.id]);
+    const waitingMatch = visitor.request('/match', 'POST', { gameId: fixtureGame.id });
+    for (let attempt = 0; ; attempt++) {
+      const result = await pool.query('SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))', [locked.pid]);
+      if (result.rowCount) break;
+      assert.ok(attempt < 100, 'quick match should select the candidate and wait for its room lock');
+      await setTimeout(20);
+    }
+    await matchLock.query(`UPDATE rooms SET waiting_idle_deadline_at = clock_timestamp() WHERE id = $1`, [renewing.id]);
+    await matchLock.query('COMMIT');
+    await expectError(waitingMatch, 404, 'NO_MATCH');
+  } finally {
+    await matchLock.query('ROLLBACK');
+    matchLock.release();
+  }
+
+  const restartExpiry = await create('启动时回收的房间');
+  await acquirePresence(pool, restartExpiry.id, ownerPlayer.id, randomUUID(), 0);
+  assert.equal(await leaseCount(restartExpiry), 1);
+  await moveDeadline(restartExpiry, -1);
+  await fixture.restart();
+  assert.equal((await fixture.pool.query('SELECT status FROM rooms WHERE id = $1', [restartExpiry.id])).rows[0].status, 'closed');
+  assert.equal((await fixture.pool.query('SELECT 1 FROM room_presence WHERE room_id = $1', [restartExpiry.id])).rowCount, 0);
+});
 
 test('room lifecycle and stream against real PostgreSQL and HTTP', { timeout: 25_000 }, async (t) => {
   const { origin, pool, close } = await startRoomFixture();

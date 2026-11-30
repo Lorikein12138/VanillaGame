@@ -222,7 +222,9 @@ h2 { font-size: clamp(1.3rem, 3vw, 1.62rem); font-weight: 700; letter-spacing: -
 .dropdown-option[data-active='true'] { background: var(--tint); }
 
 .notice-live {
-  position: absolute;
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline-start: 0;
   width: 1px;
   height: 1px;
   overflow: hidden;

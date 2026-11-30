@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { riskDecisionSeconds, riskGoal, riskSpecials } from '../shared/risk-300.ts';
 import type { RiskCard, RiskSeat, RiskTable } from '../shared/risk-300.ts';
+import type { MatchDecision } from '../shared/platform.ts';
 import type { GamePanelProps } from './matches.tsx';
 import cardBack from './assets/risk-300/back.webp';
 import './risk-300.css';
@@ -16,19 +17,38 @@ function RiskCardFace({ value, large = false }: { value: RiskCard; large?: boole
   </span>;
 }
 
-function remainingSeconds(deadline: string) {
-  return Math.max(0, Math.ceil((Date.parse(deadline) - Date.now()) / 1000));
+function clockEnd(decision: MatchDecision, receivedAt: number) {
+  const sample = decision.remainingMs;
+  // During a rolling upgrade, an older server may only provide a wall-clock deadline.
+  const duration = sample ?? (Date.parse(decision.deadline) - Date.now());
+  const origin = sample === undefined ? performance.now() : receivedAt;
+  const bounded = Number.isFinite(duration) ? Math.min(Math.max(0, duration), riskDecisionSeconds * 1000) : 0;
+  return origin + bounded;
 }
 
-function Clock({ deadline }: { deadline: string }) {
-  const [seconds, setSeconds] = useState(() => remainingSeconds(deadline));
+function remainingSeconds(end: number) {
+  return Math.max(0, Math.ceil((end - performance.now()) / 1000));
+}
+
+function Clock({ decision, receivedAt }: { decision: MatchDecision; receivedAt: number }) {
+  const [initialEnd] = useState(() => clockEnd(decision, receivedAt));
+  const end = useRef(initialEnd);
+  const [seconds, setSeconds] = useState(() => remainingSeconds(initialEnd));
   useEffect(() => {
-    const timer = window.setInterval(() => setSeconds(remainingSeconds(deadline)), 160);
-    return () => window.clearInterval(timer);
-  }, [deadline]);
+    // A late sample of this same decision can only move the end closer.
+    end.current = Math.min(end.current, clockEnd(decision, receivedAt));
+    const tick = () => setSeconds(remainingSeconds(end.current));
+    tick();
+    const timer = window.setInterval(tick, 160);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [decision, receivedAt]);
   return <div className="risk-clock" data-urgent={seconds <= 5}>
-    <span>{seconds} 秒</span>
-    <progress aria-label="行动剩余秒数" max={riskDecisionSeconds} value={seconds} />
+    <span><b>{seconds}</b> 秒</span>
+    <progress aria-label="行动剩余秒数" aria-valuetext={`${seconds} 秒`} max={riskDecisionSeconds} value={seconds} />
   </div>;
 }
 
@@ -45,10 +65,11 @@ function turn({ view, room }: GamePanelProps) {
 
 export function RiskRound(props: GamePanelProps) {
   const { table, instruction } = turn(props);
+  const { decision, receivedAt } = props;
   return <section className="risk-round" aria-label="回合状态">
     <div className="risk-round-heading">
       <h2>第 {table.round} 轮{table.opening && ' · 首圈'}</h2>
-      {props.decision && <Clock key={props.decision.deadline} deadline={props.decision.deadline} />}
+      {decision && <Clock key={`${decision.actorId}:${decision.deadline}`} decision={decision} receivedAt={receivedAt} />}
     </div>
     <strong role="status" title={instruction}>{instruction}</strong>
     <p title={table.event}>{table.event}</p>

@@ -41,6 +41,7 @@ export async function continueMatch(
     match.inviteRevision = null;
     match.deadline = paused.pause_expires_at.toISOString();
     match.decisionRemaining = paused.decision_remaining_ms;
+    match.decisionSampleMs = null;
     match.decisionDeadline = null;
     match.decisionOpenedAt = null;
     await client.query('UPDATE rooms SET invitation_digest = NULL WHERE id = $1', [roomId]);

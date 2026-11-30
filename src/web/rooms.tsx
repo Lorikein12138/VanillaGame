@@ -225,7 +225,7 @@ function RoomEnded({ end, backHref }: { end: RoomEnd; backHref: string }) {
 }
 
 function useRoom(id: string, viewerId: string) {
-  const [room, setRoom] = useState<RoomView>();
+  const [room, setRoom] = useState<RoomView & { receivedAt: number }>();
   const [end, setEnd] = useState<RoomEnd>();
   const [reconnecting, setReconnecting] = useState(false);
   const [error, setError] = useState('');
@@ -239,7 +239,7 @@ function useRoom(id: string, viewerId: string) {
       || (last && (snapshot.pauseEpoch < last.pauseEpoch || snapshot.revision < last.revision))) return;
     if (!last || allowEqual || snapshot.revision > last.revision) {
       current.current = snapshot;
-      setRoom(snapshot);
+      setRoom({ ...snapshot, receivedAt: performance.now() });
     }
   }, [id, viewerId]);
 
@@ -536,7 +536,7 @@ export function RoomPage({ id, player, renderLobby }: { id: string; player: Play
     data-phase={waiting ? 'waiting' : room.match ? 'playing' : 'suspended'}>
     {waiting && <div className="room-background" inert>{renderLobby(room.game)}</div>}
     {room.match && <MatchPanel key={`${room.match.id}:${room.viewerId}:${room.pauseEpoch}`} room={room} match={room.match}
-      update={update} roundTarget={roundTarget} scoresTarget={scoresTarget} />}
+      receivedAt={room.receivedAt} update={update} roundTarget={roundTarget} scoresTarget={scoresTarget} />}
     <aside className="room-drawer" id="room-information" tabIndex={-1} aria-labelledby="room-title">
       <header className="room-drawer-header">
         {showGameInformation ? <h1 id="room-title" title={title}>{title}</h1> : <h2>{waiting ? '等候房间' : '房间信息'}</h2>}

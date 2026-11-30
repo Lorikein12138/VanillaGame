@@ -16,6 +16,7 @@ export interface GamePanelProps {
   busy: boolean;
   room: RoomView;
   decision?: MatchDecision;
+  receivedAt: number;
 }
 
 const gamePanels: readonly {
@@ -114,9 +115,10 @@ export function useMatchCommand<Command extends VersionedCommand, Response>(
   };
 }
 
-export function MatchPanel({ room, match, update, roundTarget, scoresTarget }: {
+export function MatchPanel({ room, match, receivedAt, update, roundTarget, scoresTarget }: {
   room: RoomView;
   match: NonNullable<RoomView['match']>;
+  receivedAt: number;
   update(snapshot: RoomView): void;
   roundTarget: HTMLElement | null;
   scoresTarget: HTMLElement | null;
@@ -136,7 +138,7 @@ export function MatchPanel({ room, match, update, roundTarget, scoresTarget }: {
   const presentation = gamePanelFor(room.game);
   const GamePanel = presentation?.panel ?? DefaultGamePanel;
   const props = {
-    view: match.view, revision: room.revision, room, decision: match.status === 'active' ? match.decision : undefined,
+    view: match.view, revision: room.revision, room, receivedAt, decision: match.status === 'active' ? match.decision : undefined,
     submit, busy: task.busy || !!task.pending || match.status === 'finished',
   };
   return <>

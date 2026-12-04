@@ -58,6 +58,7 @@ export function CardPlay({ hand, actions, revision, busy, targets = defaultTarge
   const firstChoice = useRef<HTMLButtonElement>(null);
   const [pick, setPick] = useState<Pick>();
   const [preview, setPreview] = useState<{ cardId: string; x: number; y: number; targetId?: string }>();
+  const [gestureNotice, setGestureNotice] = useState('');
   const choices = useMemo(() => {
     const actionsById = new Map(actions.map((action) => [action.id, action]));
     const targetsById = new Map(targets.filter(({ blocked }) => !blocked).map((target) => [target.id, target]));
@@ -87,8 +88,14 @@ export function CardPlay({ hand, actions, revision, busy, targets = defaultTarge
 
   useLayoutEffect(() => {
     const current = gesture.current;
-    if (current && (busy || current.revision !== revision || !choices.get(current.cardId)?.length)) cancelGesture();
-    if (pick && (busy || pick.revision !== revision || (choices.get(pick.cardId)?.length ?? 0) < 2)) dismissPick(false);
+    if (current && (busy || current.revision !== revision || !choices.get(current.cardId)?.length)) {
+      cancelGesture();
+      setGestureNotice('牌桌已更新，请重新选择手牌。');
+    }
+    if (pick && (busy || pick.revision !== revision || (choices.get(pick.cardId)?.length ?? 0) < 2)) {
+      dismissPick(!busy && pick.button.isConnected);
+      setGestureNotice('牌桌已更新，请重新选择手牌。');
+    }
   }, [busy, cancelGesture, choices, dismissPick, pick, revision]);
 
   useLayoutEffect(() => {
@@ -98,6 +105,7 @@ export function CardPlay({ hand, actions, revision, busy, targets = defaultTarge
   useEffect(() => {
     function escape(event: KeyboardEvent) {
       if (event.key !== 'Escape') return;
+      if (gesture.current?.dragging || pick) setGestureNotice('已取消选牌。');
       cancelGesture();
       if (pick) dismissPick(true);
     }
@@ -122,6 +130,7 @@ export function CardPlay({ hand, actions, revision, busy, targets = defaultTarge
   function activate(cardId: string, button: HTMLButtonElement) {
     const available = choices.get(cardId);
     if (busy || !available?.length) return;
+    setGestureNotice('');
     if (available.length === 1) {
       dismissPick(false);
       submit(available[0].action.move);
@@ -131,6 +140,7 @@ export function CardPlay({ hand, actions, revision, busy, targets = defaultTarge
   function start(event: ReactPointerEvent<HTMLButtonElement>, cardId: string) {
     if (busy || !event.isPrimary || event.button !== 0 || gesture.current) return;
     const { currentTarget: button, pointerId, clientX: startX, clientY: startY } = event;
+    setGestureNotice('');
     button.setPointerCapture(pointerId);
     gesture.current = { pointerId, cardId, revision, button, startX, startY, dragging: false };
   }
@@ -161,6 +171,7 @@ export function CardPlay({ hand, actions, revision, busy, targets = defaultTarge
     if (current.dragging) {
       const choice = hit(current.cardId, x, y);
       if (choice) submit(choice.action.move);
+      else setGestureNotice('未出牌，请移到可用的落点。');
     } else if (Math.hypot(x - current.startX, y - current.startY) <= dragThreshold
       && current.button.contains(document.elementFromPoint(x, y))) activate(current.cardId, current.button);
   }
@@ -174,6 +185,7 @@ export function CardPlay({ hand, actions, revision, busy, targets = defaultTarge
   const selected = pick && hand.find(({ id }) => id === pick.cardId);
   const face = renderCard ?? ((card: HandCard) => card.label);
   return <div className="card-play">
+    <span className="loading-text" role="status">{gestureNotice}</span>
     <div className="card-targets">
       {targetAccessory}
       {targets.map(({ id, label, content, blocked }) => {

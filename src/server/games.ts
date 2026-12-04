@@ -2,13 +2,14 @@ import type { FastifyInstance } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import type { GameOptions, GameSummary } from '../shared/platform.ts';
+import { legacyRiskGame } from '../shared/risk-300.ts';
 import type { AdminAuth } from './admin-auth.ts';
 import type { GameModule } from './game-module.ts';
 import { registerGameOptions } from './game-options.ts';
 import { HttpError, parse } from './schemas.ts';
-import { riskModule } from './risk-300.ts';
+import { legacyRiskModule, riskModule } from './risk-300.ts';
 
-export const registeredGames: readonly GameModule[] = [riskModule];
+export const registeredGames: readonly GameModule[] = [legacyRiskModule, riskModule];
 
 export function gameSummary(module: GameModule): GameSummary {
   const { id, version, default: isDefault, name, minPlayers, maxPlayers, cover } = module.summary;
@@ -72,7 +73,8 @@ export async function createGameCatalog(pool: Pool, modules: readonly GameModule
 
   async function publicGames() {
     const enabled = await enabledGames();
-    return summaries.filter((game) => enabled.has(game.id));
+    return summaries.filter((game) => enabled.has(game.id)
+      && (game.id !== legacyRiskGame.id || game.version !== legacyRiskGame.version));
   }
 
   async function requireEnabled(connection: Connection, gameId: string, lock = false) {

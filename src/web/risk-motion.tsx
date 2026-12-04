@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { CSSProperties, RefObject } from 'react';
+import type { CSSProperties, ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { GameNotice } from '../shared/platform.ts';
 import type { RiskCard, RiskTable } from '../shared/risk-300.ts';
@@ -86,7 +86,7 @@ function collectMotion(board: HTMLElement, table: RiskTable, viewerId: string, e
   return { flight, marks };
 }
 
-function AnimatedCard({ flight, back, face }: { flight: Flight; back: string; face: string }) {
+function AnimatedCard({ flight, back, face }: { flight: Flight; back: string; face: ReactNode }) {
   const { from, flip, destination } = flight;
   const x = (rect: DOMRect) => rect.x + rect.width / 2 - flip.x - flip.width / 2;
   const y = (rect: DOMRect) => rect.y + rect.height / 2 - flip.y - flip.height / 2;
@@ -97,14 +97,14 @@ function AnimatedCard({ flight, back, face }: { flight: Flight; back: string; fa
     '--to-size': destination ? Math.min(.85, destination.width / flip.width) : 1,
   } as CSSProperties;
   return <div className="risk-motion-flight" data-risk-flight={flight.card} data-destination={destination ? (flight.own ? 'hand' : 'seat') : 'reveal'} style={style}>
-    <div className="risk-motion-turn"><img src={back} alt="" /><img src={face} alt="" /></div>
+    <div className="risk-motion-turn"><img src={back} alt="" /><div className="risk-motion-front">{face}</div></div>
   </div>;
 }
 
 const effectCard: Partial<Record<TargetEffect, RiskCard>> = { bombed: 'bomb', frozen: 'freeze', protected: 'shield', settlement: 'settle' };
 
 export function RiskMotion({ batch, board, table, viewerId, back, face }: {
-  batch?: RiskMotionBatch; board: RefObject<HTMLDivElement | null>; table: RiskTable; viewerId: string; back: string; face(card: RiskCard): string;
+  batch?: RiskMotionBatch; board: RefObject<HTMLDivElement | null>; table: RiskTable; viewerId: string; back: string; face(card: RiskCard): ReactNode;
 }) {
   const [motion, setMotion] = useState<Motion>();
   const seen = useRef(0);
@@ -144,7 +144,7 @@ export function RiskMotion({ batch, board, table, viewerId, back, face }: {
     {motion.marks.map(({ id, effect, zone, target, rect, value }) => {
       const card = effectCard[effect];
       return <div key={`${id}:${zone}`} className="risk-motion-mark" data-risk-effect={effect} data-zone={zone} data-target={target} style={position(rect)}>
-        {zone === 'seat' && card && <img src={face(card)} alt="" />}
+        {zone === 'seat' && card && <span className="risk-motion-symbol">{face(card)}</span>}
         {effect === 'settlement' && value !== undefined && <strong>+{value}</strong>}
       </div>;
     })}

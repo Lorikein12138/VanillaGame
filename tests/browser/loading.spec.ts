@@ -54,7 +54,7 @@ test('shows decorative rings in the game directory, lobby and public room list',
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(ring).toHaveCSS('animation-name', 'none');
     await expect(ring).toBeVisible();
-    await expect(ring).toHaveCSS('border-top-width', '3px');
+    await expect(ring).toHaveCSS('border-top-width', '2px');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await expectWithinViewport(page);
     directory.release();

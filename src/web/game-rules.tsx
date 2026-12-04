@@ -2,11 +2,11 @@ import { useId, useRef } from 'react';
 import type { GameSummary } from '../shared/platform.ts';
 import { riskDecisionSeconds, riskGame, riskGoal } from '../shared/risk-300.ts';
 
-function GameRules({ gameId }: { gameId: string }) {
-  if (gameId !== riskGame.id) return <p>这个游戏暂未提供规则说明。</p>;
+function GameRules({ game }: { game: GameSummary }) {
+  if (game.id !== riskGame.id) return <p>这个游戏暂未提供规则说明。</p>;
 
   return <dl className="game-rules">
-    <div><dt>牌组与回合</dt><dd>2–8 人。牌组共 94 张，点数 1 至 12 的数字牌各有与点数相同的张数，炸弹、冰冻、结算和保护牌各有 4 张。手牌公开。第一轮随机指定起手玩家，之后每轮重新洗牌，起手顺时针轮换。</dd></div>
+    <div><dt>牌组与回合</dt><dd>{game.minPlayers}–{game.maxPlayers} 人。牌组共 94 张，点数 1 至 12 的数字牌各有与点数相同的张数，炸弹、冰冻、结算和保护牌各有 4 张。手牌公开。第一轮随机指定起手玩家，之后每轮重新洗牌，起手顺时针轮换。</dd></div>
     <div><dt>抽牌与结算</dt><dd>首圈每人抽一张，之后可以抽牌或主动结算。抽到手中已有的点数时，若没有保护，失去本轮手牌并记零分。主动结算时加总数字，最长一段连号至少三张时加该段张数。被强制结算时按基本分计分。结算或撞点出局的玩家本轮停止行动。</dd></div>
     <div><dt>炸弹</dt><dd>选择持有数字牌或保护牌的其他在场玩家，清空其数字牌和保护牌。</dd></div>
     <div><dt>冰冻</dt><dd>选择未被冰冻的其他在场玩家，跳过其下一次自由行动，首圈抽牌照常。</dd></div>
@@ -17,17 +17,17 @@ function GameRules({ gameId }: { gameId: string }) {
   </dl>;
 }
 
-export function RulesDialog({ game }: { game: GameSummary }) {
+export function RulesDialog({ game, disabled = false }: { game: GameSummary; disabled?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   return <>
-    <button className="soft-button" type="button" onClick={() => dialog.current?.showModal()}>查看规则</button>
+    <button className="soft-button" type="button" disabled={disabled} aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>查看规则</button>
     <dialog className="rules-dialog" ref={dialog} aria-labelledby={title}>
       <header>
         <h2 id={title}>{game.name}规则</h2>
         <button className="soft-button" type="button" onClick={() => dialog.current?.close()}>关闭</button>
       </header>
-      <div className="rules-content" tabIndex={0}><GameRules gameId={game.id} /></div>
+      <div className="rules-content" tabIndex={0}><GameRules game={game} /></div>
     </dialog>
   </>;
 }

@@ -54,7 +54,7 @@ test('plays from two personalized sessions, retries and keeps guest results with
     await expect(board(page)).not.toContainText('密签 2-');
     await expect(board(friend)).not.toContainText('密签 1-');
     await expect(actions(friend)).toHaveCount(0);
-    await expect(actions(page)).toHaveCSS('min-height', '44px');
+    await expect(actions(page)).toHaveCSS('min-height', '48px');
     await expectWithinViewport(page);
     await expectWithinViewport(friend);
 

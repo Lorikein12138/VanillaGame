@@ -4,9 +4,10 @@ import { setTimeout } from 'node:timers/promises';
 import { test } from 'node:test';
 import type { JsonValue, RoomView } from '../src/shared/platform.ts';
 import type { RiskTable } from '../src/shared/risk-300.ts';
-import { riskGame } from '../src/shared/risk-300.ts';
+import { legacyRiskGame, riskGame } from '../src/shared/risk-300.ts';
+import { registeredGames } from '../src/server/games.ts';
 import { client, expectError } from './fixtures/room-client.ts';
-import { fixtureAdmin, startRoomFixture } from './fixtures/rooms.ts';
+import { fixtureAdmin, fixtureGame, olderFixtureGame, roomFixtureModules, startRoomFixture } from './fixtures/rooms.ts';
 
 type Client = ReturnType<typeof client>;
 type Fixture = Awaited<ReturnType<typeof startRoomFixture>>;
@@ -55,6 +56,71 @@ function openEvents(actor: Client, room: RoomView) {
     },
   };
 }
+
+test('Risk creates v2 rooms and discovers only v1 rooms within the new capacity range', { timeout: 20_000 }, async (t) => {
+  const fixture = await startRoomFixture(false, [...registeredGames, ...roomFixtureModules]);
+  t.after(() => fixture.close());
+  const { pool } = fixture;
+  const { owner, room: small } = await configuredRoom(fixture, 4);
+  const outsider = client(fixture.origin);
+  await outsider.guest();
+  await pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [fixtureGame.id]);
+  const catalog = await (await outsider.request('/games')).json();
+  assert.deepEqual(catalog.games, [riskGame, olderFixtureGame, fixtureGame]);
+  assert.equal(small.game.version, riskGame.version);
+  const create = (capacity: number, gameId: string = riskGame.id, visibility = 'public') =>
+    owner.request('/rooms', 'POST', { name: '验证容量 ' + capacity, visibility, capacity, gameId });
+  for (const capacity of [1, 5]) await expectError(create(capacity), 400, 'INVALID_CAPACITY');
+  await expectError(owner.action(small, { action: 'settings', name: small.name, visibility: 'public', capacity: 5 }), 400, 'INVALID_CAPACITY');
+  const large = await snapshot(create(3), 201);
+  const modern = await snapshot(create(2), 201);
+  const other = await snapshot(create(2, fixtureGame.id), 201);
+  const privateLegacy = await snapshot(create(3, riskGame.id, 'private'), 201);
+  await pool.query('UPDATE rooms SET game_version = $2 WHERE id = ANY($1)', [[large.id, small.id, privateLegacy.id], legacyRiskGame.version]);
+  await pool.query('UPDATE rooms SET capacity = 8 WHERE id = ANY($1)', [[large.id, privateLegacy.id]]);
+  await pool.query('UPDATE rooms SET game_version = $2, capacity = 8 WHERE id = $1', [other.id, olderFixtureGame.version]);
+
+  const list = async () => (await (await outsider.request('/rooms')).json()).rooms as RoomView[];
+  assert.deepEqual((await list()).map(({ id }) => id), [small.id, modern.id, other.id]);
+  const match = (actor: Client) => actor.request('/match', 'POST', { gameId: riskGame.id });
+  const matched = await snapshot(match(outsider));
+  assert.equal(matched.id, small.id);
+  assert.deepEqual(matched.game, legacyRiskGame);
+
+  await pool.query('UPDATE rooms SET waiting_idle_deadline_at = clock_timestamp() - interval \'1 second\' WHERE id = $1', [modern.id]);
+  const racer = client(fixture.origin);
+  await racer.guest();
+  const locker = await pool.connect();
+  let pending: Promise<Response> | undefined;
+  try {
+    await locker.query('BEGIN');
+    const { rows: [{ pid }] } = await locker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+    await locker.query('UPDATE rooms SET capacity = 5 WHERE id = $1', [small.id]);
+    pending = match(racer);
+    await until(() => pool.query('SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))', [pid]),
+      ({ rowCount }) => !!rowCount);
+    await locker.query('COMMIT');
+  } finally {
+    await locker.query('ROLLBACK');
+    locker.release();
+  }
+  assert.ok(pending);
+  await expectError(pending, 404, 'NO_MATCH');
+  assert.deepEqual((await list()).map(({ id }) => id), [other.id]);
+  assert.deepEqual((await snapshot(outsider.request(`/rooms/${large.id}/join`, 'POST', {}))).game, legacyRiskGame);
+  assert.equal((await snapshot(owner.room(large))).capacity, 8);
+  const myRooms = await (await owner.request('/me/rooms')).json();
+  assert.ok(myRooms.rooms.some(({ roomId, gameVersion }: { roomId: string; gameVersion: string }) =>
+    roomId === large.id && gameVersion === legacyRiskGame.version));
+  const share = await owner.action(privateLegacy, { action: 'invite' });
+  assert.equal(share.status, 200);
+  const { code } = await share.json() as { code: string };
+  assert.ok(code);
+  const invited = await snapshot(racer.request('/rooms/join-invite', 'POST', {
+    gameId: riskGame.id, number: privateLegacy.number, code,
+  }));
+  assert.deepEqual(invited.game, legacyRiskGame);
+});
 
 test('one human can play with an AI seat and target selection gets its own authoritative deadline', { timeout: 25_000 }, async (t) => {
   const fixture = await startRoomFixture(false, 'registered');
@@ -165,17 +231,33 @@ test('one remaining browser stream prevents takeover and a truly disconnected se
     WHERE room_id = $1`, [room.id, JSON.stringify(initial.state), room.viewerId]);
   await streams[0].close();
   await setTimeout(3100);
-  assert.equal((await snapshot(owner.room(room))).revision, started.revision);
+  const stillPresent = await snapshot(friend.room(room));
+  assert.equal(stillPresent.revision, started.revision);
+  assert.equal(stillPresent.members.find(({ id }) => id === room.viewerId)?.aiControlled, undefined);
   await streams[1].close();
   const controlled = await until(() => snapshot(friend.room(room)), (state) => state.revision > started.revision, 7);
   assert.equal(controlled.revision, started.revision + 1);
   assert.equal(clock(controlled)?.actorId, friendPlayer.id);
   assert.equal(table(controlled).seats.find(({ id }) => id === room.viewerId)?.score, 30);
+  const ownerSeat = (frame: RoomView) => frame.members.find(({ id }) => id === room.viewerId);
+  assert.equal(ownerSeat(controlled)?.online, false);
+  assert.equal(ownerSeat(controlled)?.aiControlled, true);
+  const observed = await until(async () => (await streams[2].open()).value?.data as RoomView | undefined,
+    (frame) => !!frame && frame.revision === controlled.revision);
+  assert.equal(ownerSeat(observed!)?.aiControlled, true);
   await expectError(owner.action(started, move(started, { type: 'draw' })), 409, 'STALE_REVISION');
   const returning = openEvents(owner, controlled);
   streams.push(returning);
   const returned = await returning.open();
-  assert.equal((returned.value?.data as RoomView).members.find(({ id }) => id === room.viewerId)?.online, true);
+  assert.equal(ownerSeat(returned.value?.data as RoomView)?.online, true);
+  assert.equal(ownerSeat(returned.value?.data as RoomView)?.aiControlled, undefined);
+  assert.equal(ownerSeat(await snapshot(friend.room(room)))?.aiControlled, undefined);
+  await returning.close();
+  await fixture.pool.query(`UPDATE room_presence SET expires_at = clock_timestamp() - interval '1 second'
+    WHERE room_id = $1 AND principal_id = $2`, [room.id, room.viewerId]);
+  const offlineAgain = ownerSeat(await snapshot(friend.room(room)));
+  assert.equal(offlineAgain?.online, false);
+  assert.equal(offlineAgain?.aiControlled, undefined);
 });
 
 test('an AI win for an absent guest is visible only to original members and is stored as a guest result', { timeout: 12_000 }, async (t) => {
@@ -265,6 +347,7 @@ test('host exit leaves its chair to AI and the remaining player settles before r
   const continued = await until(() => snapshot(friend.room(room)), (frame) => clock(frame)?.actorId === player.id, 7);
   assert.deepEqual(continued.members.map(({ id, seat }) => [id, seat]), [[room.viewerId, 1], [player.id, 2]]);
   assert.equal(continued.members[0].online, false);
+  assert.equal(continued.members[0].aiControlled, true);
   assert.equal(table(continued).seats[0].score, 30);
   const finished = await snapshot(friend.action(continued, move(continued, { type: 'settle' })));
   assert.equal(finished.match?.status, 'finished');

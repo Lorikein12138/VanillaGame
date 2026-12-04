@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
 import type { Session } from '../../src/shared/platform.ts';
 import { optionGameId, optionModules } from '../fixtures/game-options.ts';
 import { client } from '../fixtures/room-client.ts';
@@ -9,7 +9,7 @@ async function expectWithinViewport(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()!.width);
 }
 
-test('game directory, collapsible navigation and independent guest pages without document reloads', async ({ page, isMobile }) => {
+test('game directory, task navigation and independent guest pages without document reloads', async ({ page, isMobile }) => {
   const fixture = await startRoomFixture(true, [...roomFixtureModules, ...optionModules()]);
   const origin = fixture.origin;
   const roomListRequests: string[] = [];
@@ -32,13 +32,16 @@ test('game directory, collapsible navigation and independent guest pages without
     expect(otherRoom.status).toBe(201);
     await page.goto(origin);
     await expect(page).toHaveTitle('主页 · VanillaGame');
-    await expect(page.getByRole('heading', { name: '主页' })).toBeVisible();
+    const homeHeading = page.getByRole('heading', { name: '选一款桌游' });
+    await expect(homeHeading).toBeVisible();
     await expect(page.getByRole('link', { name: 'VanillaGame' })).toHaveText('VanillaGame');
     const cover = page.getByRole('link', { name: fixtureGame.name, exact: true });
     await expect(cover).toHaveAttribute('href', `/${fixtureGame.id}/lobby`);
-    await expect(cover.locator('.game-card-cover')).toBeVisible();
-    expect(Math.round((await cover.locator('.game-card-cover').boundingBox())!.height)).toBeLessThanOrEqual(146);
-    await expect(page.getByRole('heading', { name: '主页' })).toHaveCSS('font-size', isMobile ? '28px' : '36px');
+    const artwork = cover.locator('.game-card-mark');
+    await expect(artwork).toBeVisible();
+    await expect(artwork).toHaveText('游戏');
+    expect(Math.round((await artwork.boundingBox())!.height)).toBeLessThanOrEqual(146);
+    expect(Number.parseFloat(await homeHeading.evaluate((element) => getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(36);
     await expect(page.getByRole('heading', { name: '公开房间' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: '以游客身份进入' })).toHaveCount(0);
     expect(roomListRequests).toEqual([]);
@@ -46,37 +49,31 @@ test('game directory, collapsible navigation and independent guest pages without
     const first = await session();
     expect(guestRequests).toBe(1);
     expect(scripts.some((script) => /\/(account|my-matches|results-page|lobby)-/.test(script))).toBe(false);
-    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#F5F2E9');
-    await expect(page.locator(':root')).toHaveCSS('scrollbar-color', 'rgb(167, 146, 127) rgb(245, 242, 233)');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#F6F0E6');
+    await expect(page.locator(':root')).toHaveCSS('scrollbar-color', 'rgb(132, 107, 85) rgb(246, 240, 230)');
     const nav = page.getByRole('navigation', { name: '主要导航' });
-    const toggle = page.locator('button[aria-controls="workspace-nav-links"]');
-    await expect(toggle).toHaveCount(1);
-    await expect(toggle).toHaveCSS('min-height', '44px');
-    await expect(page.locator('.site-header button')).toHaveCount(0);
-    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.press('Enter');
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const navLinks = nav.getByRole('link');
+    await expect(navLinks).toHaveCount(4);
     const account = nav.getByRole('link', { name: '账户', exact: true });
-    await expect(account.locator('span')).toHaveCSS('opacity', '1');
-    const brand = page.getByRole('link', { name: 'VanillaGame' });
-    await expect.poll(async () => {
-      const label = await brand.locator('span').boundingBox();
-      const clip = await brand.boundingBox();
-      const button = await toggle.boundingBox();
-      return !!label && !!clip && !!button && label.x + label.width <= Math.min(clip.x + clip.width, button.x);
-    }).toBe(true);
-    await expectWithinViewport(page);
+    await expect(nav.getByRole('link', { name: '主页', exact: true })).toHaveAttribute('aria-current', 'page');
+    for (let index = 0; index < await navLinks.count(); index++) {
+      const box = await navLinks.nth(index).boundingBox();
+      expect(box?.width).toBeGreaterThanOrEqual(44);
+      expect(box?.height).toBeGreaterThanOrEqual(44);
+    }
     if (isMobile) {
-      await toggle.press('Escape');
-      await expect(toggle).toBeFocused();
-    } else await toggle.press('Enter');
-    await expect(account.locator('span')).toHaveCSS('opacity', '0');
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      const navBox = await nav.boundingBox();
+      expect(navBox?.width).toBeGreaterThan(250);
+    }
+    await expectWithinViewport(page);
 
     await cover.click();
-    await expect(page.getByRole('heading', { name: `${fixtureGame.name} - 游戏大厅` })).toBeVisible();
+    await expect(page.getByRole('heading', { name: `${fixtureGame.name} 游戏大厅` })).toBeVisible();
     await expect(page.getByText('当前没有等待加入的公开房间。')).toBeVisible();
     await expect(page.getByText('其他游戏的公开房')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '快速匹配' })).toHaveCSS('min-height', '44px');
+    const quickMatch = await page.getByRole('button', { name: '快速匹配' }).boundingBox();
+    expect(quickMatch?.height).toBeGreaterThanOrEqual(44);
+    expect(quickMatch?.width).toBeGreaterThanOrEqual(44);
     expect(roomListRequests).toHaveLength(1);
     expect((await session()).player?.id).toBe(first.player?.id);
     await expectWithinViewport(page);
@@ -177,20 +174,30 @@ test('serializes a pending guest request and account login across tabs', async (
   }
 });
 
-test('a late room creation does not redirect a newer visit to the same page', async ({ page, isMobile }) => {
+test('a late room creation does not redirect a newer visit to the same page', async ({ page }) => {
   const fixture = await startRoomFixture(true);
-  const saved = Promise.withResolvers<void>();
+  const saved = Promise.withResolvers<string>();
   const release = Promise.withResolvers<void>();
+  const settled = Promise.withResolvers<string | null>();
+  let creation: Request | undefined;
+  page.on('requestfinished', (request) => { if (request === creation) settled.resolve(null); });
+  page.on('requestfailed', (request) => { if (request === creation) settled.resolve(request.failure()?.errorText ?? 'request failed'); });
   try {
     await fixture.pool.query('UPDATE game_settings SET enabled = true WHERE game_id = $1', [fixtureGame.id]);
     await page.route('**/api/rooms', async (route) => {
       if (route.request().method() !== 'POST') return route.continue();
+      creation = route.request();
       const response = await route.fetch();
       try {
         expect(response.status()).toBe(201);
-        saved.resolve();
+        const { id } = await response.json() as { id: string };
+        saved.resolve(id);
         await release.promise;
-        await route.fulfill({ response });
+        try {
+          await route.fulfill({ response });
+        } catch (error) {
+          if (!await settled.promise) throw error;
+        }
       } finally {
         await response.dispose();
       }
@@ -199,21 +206,22 @@ test('a late room creation does not redirect a newer visit to the same page', as
     await page.goto(lobbyPath + '/create');
     await expect(page).toHaveURL(lobbyPath);
     await page.getByRole('link', { name: 'VanillaGame' }).click();
-    await page.getByRole('link', { name: fixtureGame.name }).click();
+    await page.getByRole('link', { name: fixtureGame.name, exact: true }).click();
     await page.getByRole('button', { name: '创建房间' }).click();
     await page.getByRole('textbox', { name: '房间名称' }).fill('延迟响应的房间');
     await page.getByRole('dialog', { name: '创建房间' }).getByRole('button', { name: '创建房间' }).click();
-    await saved.promise;
+    const savedId = await saved.promise;
+    const stored = await fixture.pool.query('SELECT name FROM rooms WHERE id = $1', [savedId]);
+    expect(stored.rows).toEqual([{ name: '延迟响应的房间' }]);
     await page.goBack();
     await expect(page).toHaveURL(fixture.origin + '/');
-    await page.getByRole('link', { name: fixtureGame.name }).click();
+    await page.getByRole('link', { name: fixtureGame.name, exact: true }).click();
     await expect(page.getByRole('button', { name: '创建房间' })).toBeVisible();
-    const created = page.waitForResponse((response) => response.url().endsWith('/api/rooms') && response.request().method() === 'POST');
     release.resolve();
-    await (await created).finished();
+    const browserError = await settled.promise;
+    if (browserError) expect(browserError).toMatch(/abort|cancel/i);
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect(page).toHaveURL(lobbyPath);
-    if (isMobile) await page.getByRole('button', { name: '展开导航' }).click();
     await page.getByRole('navigation').getByRole('link', { name: '对局' }).click();
     await expect(page.getByText('延迟响应的房间')).toBeVisible();
   } finally {
@@ -254,9 +262,9 @@ test('auth pages share the theme and display live form errors', async ({ page })
     if (new URL(request.url()).pathname === '/api/me/rooms') roomListRequests.push(request.url());
   });
   await page.goto('/login');
-  await expect(page.getByRole('heading', { name: '登录账号' })).toHaveCSS('font-family', /Georgia/);
+  await expect(page.getByRole('heading', { name: '登录账号' })).toHaveCSS('font-family', /Noto Serif SC/);
   const email = page.getByRole('textbox', { name: '邮箱' });
-  await expect(email).toHaveCSS('background-color', 'rgb(255, 254, 249)');
+  await expect(email).toHaveCSS('background-color', 'rgb(255, 249, 241)');
   await email.fill('missing@example.com');
   const password = page.getByLabel('密码', { exact: true });
   await password.fill('Incorrect-password');
@@ -316,8 +324,8 @@ test('admin dropdown supports themed options, keyboard and touch at every width'
   await trigger.focus();
   await trigger.press('ArrowDown');
   await expect(list).toBeFocused();
-  await expect(list).toHaveCSS('background-color', 'rgb(255, 254, 249)');
-  await expect(list).toHaveCSS('scrollbar-color', 'rgb(167, 146, 127) rgb(245, 242, 233)');
+  await expect(list).toHaveCSS('background-color', 'rgb(255, 249, 241)');
+  await expect(list).toHaveCSS('scrollbar-color', 'rgb(132, 107, 85) rgb(246, 240, 230)');
   await list.press('ArrowDown');
   await list.press('Enter');
   await expect(trigger).toHaveText('隐式 TLS');
@@ -569,12 +577,10 @@ test('console permissions save independently and preserve the session draft', as
     await expect(create).toHaveAttribute('aria-checked', 'true');
     await expect(join).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByRole('checkbox')).toHaveCount(0);
-    await expect(create).toHaveCSS('min-height', '52px');
+    await expect(create).toHaveCSS('min-height', '60px');
 
-    const heading = (await permissionGroup.getByRole('heading').boundingBox())!;
-    const controls = (await create.boundingBox())!;
-    if (page.viewportSize()!.width >= 720) expect(heading.x + heading.width).toBeLessThan(controls.x);
-    else expect(heading.y + heading.height).toBeLessThan(controls.y);
+    await expect(permissionGroup.getByRole('heading', { name: '游客权限' })).toBeVisible();
+    await expect(create).toBeVisible();
     await expectWithinViewport(page);
 
     const updates: object[] = [];

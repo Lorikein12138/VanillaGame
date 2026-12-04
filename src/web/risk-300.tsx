@@ -1,23 +1,33 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { riskDecisionSeconds, riskGoal, riskSpecials } from '../shared/risk-300.ts';
 import type { RiskCard, RiskSeat, RiskTable } from '../shared/risk-300.ts';
 import type { MatchDecision } from '../shared/platform.ts';
-import { createPortal } from 'react-dom';
 import type { GamePanelProps } from './matches.tsx';
 import { RiskMotion } from './risk-motion.tsx';
 import type { RiskMotionBatch } from './risk-notices.ts';
-import cardBack from './assets/risk-300/back.webp';
+import bomb from './assets/tabletop/bomb.webp';
+import cardBack from './assets/tabletop/card-back.webp';
+import freeze from './assets/tabletop/freeze.webp';
+import settleCard from './assets/tabletop/settle.webp';
+import shield from './assets/tabletop/shield.webp';
 import './risk-300.css';
 
-const illustrations = import.meta.glob<string>('./assets/risk-300/*.webp', { eager: true, import: 'default' });
-const cardImage = (value: RiskCard) => illustrations[`./assets/risk-300/${value}.webp`];
+const specialIllustrations = { bomb, freeze, settle: settleCard, shield };
 
 function RiskCardFace({ value, large = false }: { value: RiskCard; large?: boolean }) {
-  const label = typeof value === 'number' ? `${value} 点` : `${riskSpecials[value]}卡`;
+  const numeric = typeof value === 'number';
+  const label = numeric ? `${value} 点` : `${riskSpecials[value]}卡`;
   return <span className={large ? 'risk-card risk-card-large' : 'risk-card'}
-    data-special={typeof value !== 'number'} data-risk-card={value} aria-label={label} role="img">
-    <img src={cardImage(value)} alt="" />
-    <strong aria-hidden="true">{typeof value === 'number' ? value : riskSpecials[value]}</strong>
+    data-special={!numeric} data-risk-card={value} aria-label={label} role="img">
+    {numeric ? <>
+      <span className="risk-card-corner" aria-hidden="true">{value}</span>
+      <strong aria-hidden="true">{value}</strong>
+      <span className="risk-card-corner" aria-hidden="true">{value}</span>
+    </> : <>
+      <img src={specialIllustrations[value]} alt="" />
+      <strong aria-hidden="true">{riskSpecials[value]}</strong>
+    </>}
   </span>;
 }
 
@@ -51,24 +61,26 @@ function Clock({ decision, receivedAt }: { decision: MatchDecision; receivedAt: 
     };
   }, [decision, receivedAt]);
   return <div className="risk-clock" data-urgent={seconds <= 5}>
-    <span><b>{seconds}</b> 秒</span>
+    <span>{seconds <= 5 && '即将超时 · '}<b>{seconds}</b> 秒</span>
     <progress aria-label="行动剩余秒数" aria-valuetext={`${seconds} 秒`} max={riskDecisionSeconds} value={seconds} />
   </div>;
 }
 
 function riskMembers(room: GamePanelProps['room']) {
   const match = room.match;
-  return match && match.status !== 'active' && match.ending ? match.ending.participants.map((participant) => ({ ...participant, online: undefined })) : room.members;
+  return match && match.status !== 'active' && match.ending
+    ? match.ending.participants.map((participant) => ({ ...participant, online: undefined, aiControlled: undefined })) : room.members;
 }
 
 function turn({ view, room, active }: GamePanelProps) {
   const table = view.details as unknown as RiskTable;
-  const names = new Map(riskMembers(room).map((member) => [member.id, member.name]));
-  const currentName = names.get(table.actorId) ?? '玩家';
+  const members = new Map(riskMembers(room).map((member) => [member.id, member]));
+  const current = members.get(table.actorId);
+  const currentName = current?.seat ? `${current.seat} 号位 · ${current.name ?? '玩家'}` : current?.name ?? '玩家';
   const ownTurn = table.actorId === room.viewerId;
-  const instruction = table.winnerId ? `${names.get(table.winnerId) ?? '玩家'}获胜` : !active ? view.summary : ownTurn
-    ? table.pending ? `选择${riskSpecials[table.pending]}目标` : table.opening ? '轮到你抽牌' : '再抽一张，还是结算？'
-    : table.pending ? `等待${currentName}选择目标` : `等待${currentName}行动`;
+  const instruction = table.winnerId ? `${members.get(table.winnerId)?.name ?? '玩家'}获胜` : !active ? view.summary : ownTurn
+    ? `轮到你 · ${table.pending ? `选择${riskSpecials[table.pending]}目标` : table.opening ? '抽一张牌' : '抽牌或结算'}`
+    : `等待 ${currentName}${table.pending ? '选择目标' : '行动'}`;
   return { table, instruction };
 }
 
@@ -81,7 +93,7 @@ export function RiskRound(props: GamePanelProps) {
       {decision && <Clock key={`${decision.actorId}:${decision.deadline}`} decision={decision} receivedAt={receivedAt} />}
     </div>
     <strong role="status" title={instruction}>{instruction}</strong>
-    <p title={table.event}>{table.event}</p>
+    {table.event && <p>{table.event}</p>}
   </section>;
 }
 
@@ -95,7 +107,7 @@ function CardGlyph() {
   </svg>;
 }
 
-export function RiskScores({ view, room, busy, submit, active }: GamePanelProps) {
+function RiskScores({ view, room, active }: GamePanelProps) {
   const table = view.details as unknown as RiskTable;
   const members = new Map(riskMembers(room).map((member) => [member.id, member]));
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -141,10 +153,8 @@ export function RiskScores({ view, room, busy, submit, active }: GamePanelProps)
       const { width, height } = panel.getBoundingClientRect();
       const anchor = trigger.getBoundingClientRect();
       const compact = window.matchMedia('(max-width: 767px)').matches;
-      const rail = trigger.closest('.room-drawer')?.getBoundingClientRect();
-      const candidate = (rail?.left ?? anchor.left) - width - 8;
-      const x = compact ? (window.innerWidth - width) / 2
-        : candidate >= 8 ? candidate : (rail?.right ?? anchor.right) + 8;
+      const across = anchor.left + anchor.width / 2 >= window.innerWidth / 2;
+      const x = compact ? (window.innerWidth - width) / 2 : across ? anchor.left - width - 8 : anchor.right + 8;
       const y = compact ? window.innerHeight - height - 12 : anchor.top - 16;
       panel.style.left = Math.max(8, Math.min(x, window.innerWidth - width - 8)) + 'px';
       panel.style.top = Math.max(8, Math.min(y, window.innerHeight - height - 8)) + 'px';
@@ -156,7 +166,8 @@ export function RiskScores({ view, room, busy, submit, active }: GamePanelProps)
     window.addEventListener('scroll', position, true);
     if (pinned) panel.querySelector('button')?.focus({ preventScroll: true });
     function escape(event: KeyboardEvent) {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented
+        || document.querySelector('dialog:modal, .risk-room-details:popover-open')) return;
       event.preventDefault();
       setPreview(null);
       suppressFocus.current = true;
@@ -181,23 +192,28 @@ export function RiskScores({ view, room, busy, submit, active }: GamePanelProps)
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  return <><ul className="risk-scores" aria-label="座位与累计分">
-    {table.seats.map((seat) => {
+  const seatsPerRail = Math.ceil(room.capacity / 2);
+  return <><ul className="risk-scores" aria-label="座位与累计分" role="list">
+    {table.seats.map((seat, index) => {
       const member = members.get(seat.id);
       const own = seat.id === room.viewerId;
       const name = member?.name ?? '玩家';
       const current = active && seat.id === table.actorId;
-      const target = view.actions.find(({ id }) => id === `target:${seat.id}`);
+      const seatNumber = member?.seat ?? index + 1;
+      const farRail = seatNumber > seatsPerRail;
       const cardCount = seat.numbers.length + Number(seat.shield);
       const flags = [
         current ? { label: '当前行动', tone: 'action' } : null,
         seat.status === 'banked' ? { label: `已结算 +${seat.roundPoints}`, tone: 'settled' }
           : seat.status === 'busted' ? { label: '撞点出局', tone: 'bust' }
           : seat.frozen ? { label: '冰冻', tone: 'frozen' } : null,
-        !member?.isBot && member?.online === false && !own ? { label: 'AI 接管', tone: 'frozen' } : null,
+        member?.isBot && !/^AI(?:\s|$)/.test(name) ? { label: 'AI', tone: 'neutral' } : null,
+        !member?.isBot && !own && member?.online === false
+          ? { label: member.aiControlled ? '离线 · AI 接管' : '离线', tone: 'frozen' } : null,
         member?.id === room.hostId ? { label: '房主', tone: 'neutral' } : null,
       ];
-      return <li key={seat.id} data-risk-seat={seat.id} data-current={current} data-target={!!target}
+      return <li key={seat.id} data-risk-seat={seat.id} data-current={current} data-rail={farRail ? 'end' : 'start'}
+        style={{ '--risk-row': farRail ? seatNumber - seatsPerRail : seatNumber } as CSSProperties}
         onPointerEnter={(event) => { if (event.pointerType === 'mouse' && preview?.seatId === seat.id) clearPreviewTimer(); }}
         onPointerLeave={(event) => { if (event.pointerType === 'mouse' && preview?.seatId === seat.id) deferClose(seat.id); }}>
         <span className="seat-number" aria-label={`${member?.seat ?? '未知'} 号座`}>{member?.seat ?? '—'}</span>
@@ -208,14 +224,10 @@ export function RiskScores({ view, room, busy, submit, active }: GamePanelProps)
         <div className="risk-player-tags">
           {flags.map((flag) => flag && <span key={flag.label} className="risk-player-tag" data-tone={flag.tone}>{flag.label}</span>)}
         </div>
-        {target && <button type="button" className="risk-target" aria-label={`选择 ${name}`} disabled={busy} onClick={() => {
-          close(false);
-          submit(target.move);
-        }}>选择</button>}
-        {active && !own && <button type="button" className="risk-preview-trigger"
-          aria-label={`查看${name}的手牌（${cardCount} 张）`} aria-expanded={preview?.seatId === seat.id}
+        {active && <button type="button" className="risk-preview-trigger"
+          aria-label={`查看${name}的公开手牌（${cardCount} 张）`} aria-expanded={preview?.seatId === seat.id}
           onPointerEnter={(event) => { if (event.pointerType === 'mouse') display(seat.id, event.currentTarget); }}
-          onFocus={(event) => { if (!suppressFocus.current) display(seat.id, event.currentTarget); }}
+          onFocus={(event) => { if (!suppressFocus.current && matchMedia('(hover: hover)').matches) display(seat.id, event.currentTarget); }}
           onBlur={() => deferClose(seat.id)}
           onClick={(event) => {
             if (preview?.seatId === seat.id && preview.pinned) close(true);
@@ -237,7 +249,7 @@ function Hand({ seat, name, own = false }: { seat: RiskSeat; name: string; own?:
   return <section className="risk-hand-seat" aria-label={name} data-own={own || undefined}>
     <header>
       <h3>{name}</h3>
-      <span>{cardCount} 张{seat.status === 'active' && ` · 可结算 ${seat.potential + seat.bonus} 分`}</span>
+      <span>{own && `累计 ${seat.score} 分 · `}{cardCount} 张{seat.status === 'active' && ` · 可结算 ${seat.potential + seat.bonus} 分`}</span>
     </header>
     {cardCount > 0 ? <div className="risk-hand" role="region" aria-label={own ? '我的牌' : '牌面'}>
       {seat.numbers.map((number) => <RiskCardFace key={number} value={number} />)}
@@ -246,9 +258,9 @@ function Hand({ seat, name, own = false }: { seat: RiskSeat; name: string; own?:
   </section>;
 }
 
-function RiskPanel({ motion, setRoundTarget, ...props }: GamePanelProps & {
+export function RiskPresentation({ motion, commandStatus, ...props }: GamePanelProps & {
   motion?: RiskMotionBatch;
-  setRoundTarget(element: HTMLDivElement | null): void;
+  commandStatus?: ReactNode;
 }) {
   const board = useRef<HTMLDivElement>(null);
   const { view, room, submit, busy } = props;
@@ -256,36 +268,42 @@ function RiskPanel({ motion, setRoundTarget, ...props }: GamePanelProps & {
   const current = table.seats.find(({ id }) => id === room.viewerId);
   const draw = view.actions.find(({ id }) => id === 'draw');
   const settle = view.actions.find(({ id }) => id === 'settle');
-  const lastDrawer = riskMembers(room).find(({ id }) => id === table.lastDrawActorId)?.name;
-  const pile = <><img src={cardBack} alt="" /><strong>{draw && <>抽一张<br /></>}{table.remaining} 张</strong></>;
-  return <div className="risk-table" ref={board}>
-    <RiskMotion batch={motion} board={board} table={table} viewerId={room.viewerId} back={cardBack} face={cardImage} />
-    <section className="risk-board" aria-label="行动区">
-      <div className="risk-deal">
-        <div ref={setRoundTarget} />
+  const members = riskMembers(room);
+  const lastDrawer = members.find(({ id }) => id === table.lastDrawActorId);
+  const targets = members.flatMap((member) => {
+    const action = view.actions.find(({ id }) => id === `target:${member.id}`);
+    return action ? [{ member, action }] : [];
+  }).sort((a, b) => (a.member.seat ?? 0) - (b.member.seat ?? 0));
+  return <div className="risk-table" ref={board} style={{ '--risk-slots': Math.ceil(room.capacity / 2) } as CSSProperties}>
+    <RiskMotion batch={motion} board={board} table={table} viewerId={room.viewerId} back={cardBack}
+      face={(value) => <RiskCardFace large value={value} />} />
+    <div className="risk-center">
+      <RiskRound {...props} />
+      <section className="risk-board" aria-label="行动区">
         <div className="risk-piles">
-          {draw ? <button type="button" aria-label="抽一张" className="risk-deck" disabled={busy} onClick={() => submit(draw.move)}>{pile}</button>
-            : <div className="risk-deck risk-deck-static" role="group" aria-label="剩余牌堆">{pile}</div>}
-          <div className="risk-face-up" role="group" aria-label="最近抽到的牌">
-            {table.lastCard === null ? <span className="risk-empty-card">翻牌区</span> : <RiskCardFace value={table.lastCard} large />}
-            {table.lastCard !== null && lastDrawer && <span className="risk-last-drawer" title={lastDrawer}>{lastDrawer}</span>}
+          <div className="risk-pile" role="group" aria-label="剩余牌堆">
+            <div className="risk-deck"><img src={cardBack} alt="" /></div>
+            <span>牌堆 {table.remaining} 张</span>
           </div>
-          {settle && <button type="button" className="primary risk-settle" disabled={busy} onClick={() => submit(settle.move)}>结算</button>}
+          <div className="risk-pile" role="group" aria-label="最近抽到的牌">
+            <div className="risk-face-up">
+              {table.lastCard === null ? <span className="risk-empty-card">待翻牌</span> : <RiskCardFace value={table.lastCard} large />}
+            </div>
+            {lastDrawer?.name ? <span>翻牌者 <span className="risk-last-drawer">{lastDrawer.name}</span></span> : <span>最近翻牌</span>}
+          </div>
         </div>
-      </div>
-    </section>
-    {current && <Hand name="我的手牌" seat={current} own />}
+        {(draw || settle || targets.length > 0) && <div className="risk-actions" aria-label={table.pending ? `选择${riskSpecials[table.pending]}目标` : '本轮动作'} role="group">
+          {draw && <button type="button" className="primary" disabled={busy} onClick={() => submit(draw.move)}>抽一张</button>}
+          {settle && <button type="button" className="soft-button risk-settle" disabled={busy} onClick={() => submit(settle.move)}>结算</button>}
+          {targets.map(({ member, action }) => <button key={action.id} type="button" className="soft-button risk-target" disabled={busy}
+            aria-label={`选择 ${member.name ?? '玩家'}（${member.seat ?? '未知'} 号位）`} onClick={() => submit(action.move)}>
+            <span>{member.seat ?? '—'} 号位</span> {member.name ?? '玩家'}
+          </button>)}
+        </div>}
+        {commandStatus}
+      </section>
+      {current && <Hand name="我的手牌" seat={current} own />}
+    </div>
+    <RiskScores {...props} />
   </div>;
-}
-
-export function RiskPresentation({ scoresTarget, motion, ...props }: GamePanelProps & {
-  scoresTarget: HTMLElement | null;
-  motion?: RiskMotionBatch;
-}) {
-  const [roundTarget, setRoundTarget] = useState<HTMLDivElement | null>(null);
-  return <>
-    <RiskPanel {...props} setRoundTarget={setRoundTarget} motion={motion} />
-    {roundTarget && createPortal(<RiskRound {...props} />, roundTarget)}
-    {scoresTarget && createPortal(<RiskScores {...props} />, scoresTarget)}
-  </>;
 }

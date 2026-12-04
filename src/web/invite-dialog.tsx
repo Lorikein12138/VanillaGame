@@ -10,7 +10,7 @@ import type { JoinedRoom } from './room-entry.ts';
 
 type JoinAction = 'room' | 'match' | 'invite';
 type JoinWork = (playerId: string, signal: AbortSignal) => Promise<JoinedRoom>;
-type EntryScope = { action: JoinAction; isCurrent: () => boolean };
+type EntryScope = { action: JoinAction; isCurrent: () => boolean; playerId: string };
 
 export function useJoinAction(player: Player | null, onPlayer: (player: Player | null) => void, refreshRooms?: () => void) {
   const href = useLocation().href;
@@ -19,10 +19,10 @@ export function useJoinAction(player: Player | null, onPlayer: (player: Player |
   const latestPlayer = useRef(player?.id);
   latestPlayer.current = player?.id;
   const [running, setRunning] = useState<EntryScope>();
-  const [failed, setFailure] = useState<EntryScope & { message: { text: string }; retry?: JoinWork }>();
+  const [failed, setFailure] = useState<EntryScope & { message: { text: string; code?: string }; retry?: JoinWork }>();
   const [loggingIn, setLoggingIn] = useState<typeof failed>();
-  const busy = running?.isCurrent() ? running.action : undefined;
-  const failure = failed?.isCurrent() ? failed : undefined;
+  const busy = running?.isCurrent() && running.playerId === player?.id ? running.action : undefined;
+  const failure = failed?.isCurrent() && failed.playerId === player?.id ? failed : undefined;
   useEffect(() => {
     active.current = true;
     return () => {
@@ -32,15 +32,20 @@ export function useJoinAction(player: Player | null, onPlayer: (player: Player |
   }, []);
   useEffect(() => {
     const request = pending.current;
-    if (request && !request.isCurrent()) request.controller.abort();
-  }, [href]);
+    if (request && (!request.isCurrent() || request.playerId !== player?.id)) request.controller.abort();
+  }, [href, player?.id]);
+  useEffect(() => {
+    setFailure((current) => current?.playerId === player?.id ? current : undefined);
+    setLoggingIn((current) => current?.playerId === player?.id ? current : undefined);
+  }, [player?.id]);
 
   async function run(action: JoinAction, request: JoinWork, playerId = latestPlayer.current) {
-    if (!active.current || pending.current?.isCurrent() || !playerId) return;
+    if (!active.current || !playerId || (pending.current?.isCurrent() && pending.current.playerId === playerId)) return;
+    pending.current?.controller.abort();
     const controller = new AbortController();
     const { signal } = controller;
     const isCurrent = currentPageGuard();
-    const work = { action, isCurrent, controller };
+    const work = { action, isCurrent, controller, playerId };
     pending.current = work;
     setRunning(work);
     setFailure(undefined);
@@ -53,8 +58,9 @@ export function useJoinAction(player: Player | null, onPlayer: (player: Player |
       if (!signal.aborted && isCurrent() && latestPlayer.current === playerId) navigate(room.href);
     } catch (error) {
       if (signal.aborted || !isCurrent() || latestPlayer.current !== playerId) return;
-      const retry = error instanceof ApiError && error.code === 'GUEST_JOIN_DISABLED' ? request : undefined;
-      setFailure({ action, isCurrent, message: { text: errorText(error) }, retry });
+      const code = error instanceof ApiError ? error.code : undefined;
+      const retry = code === 'GUEST_JOIN_DISABLED' ? request : undefined;
+      setFailure({ action, isCurrent, playerId, message: { text: errorText(error), code }, retry });
       if (action !== 'invite' && error instanceof ApiError && (error.status === 404 || error.status === 409)) refreshRooms?.();
     } finally {
       if (pending.current === work) {
@@ -66,7 +72,7 @@ export function useJoinAction(player: Player | null, onPlayer: (player: Player |
 
   const showLogin = (action: JoinAction) => failure?.action === action && failure.retry &&
     <button className="text-button" type="button" onClick={() => setLoggingIn(failure)}>登录账号</button>;
-  const login = loggingIn?.isCurrent() && loggingIn.retry && <AuthPage view="login" modal={{ title: '登录账号', onCancel: () => setLoggingIn(undefined) }}
+  const login = loggingIn?.isCurrent() && loggingIn.playerId === player?.id && loggingIn.retry && <AuthPage view="login" modal={{ title: '登录账号', onCancel: () => setLoggingIn(undefined) }}
     onLogin={(next) => {
       setLoggingIn((current) => current === loggingIn ? undefined : current);
       if (!next) return;

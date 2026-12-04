@@ -103,6 +103,7 @@ export interface RoomMember {
   ready: boolean;
   isBot?: boolean;
   online?: boolean;
+  aiControlled?: boolean;
   pendingReturn?: boolean;
 }
 

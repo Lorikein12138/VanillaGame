@@ -234,7 +234,6 @@ export function RoomPage({ id, player }: { id: string; player: Player }) {
 function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: Player; reopen: (href: string) => void; isCurrent: () => boolean }) {
   const { room, update, returnToRoom, end, reconnecting, error, retry } = useRoom(id, player.id, isCurrent, reopen);
   const motion = useRiskNotices(room);
-  const [scoresTarget, setScoresTarget] = useState<HTMLDivElement | null>(null);
   const task = useTask();
   const optionTask = useTask();
   const clearOptionStatus = optionTask.clear;
@@ -381,7 +380,9 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
               <span className="seat-number" aria-label={`${seat} 号座`}>{seat}</span>
               {member ? <strong className="seat-name" title={member.name}>{member.name}{member.id === me?.id && '（你）'}</strong>
                 : <span className="seat-name">空位</span>}
-              <span className="seat-state" data-ready={!!member && !member.pendingReturn && (host || member.ready)}>{member && status}</span>
+              <span className="seat-state" data-ready={!!member && !member.pendingReturn && (host || member.ready)}>
+                {member && [status, !member.isBot && member.id !== me?.id && member.online === false ? '离线' : ''].filter(Boolean).join(' · ')}
+              </span>
               {botAction ? <button className="soft-button seat-control" type="button" disabled={busy}
                 aria-label={member ? `移除 ${seat} 号座的 AI` : `在 ${seat} 号座添加 AI`}
                 onClick={() => member ? run('remove', { playerId: member.id }) : run('add-bot', { seat })}>{member ? '−' : '+'}</button>
@@ -409,10 +410,8 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
 
       </section>
       <div className="waiting-side">
-        <section className="panel form-panel room-settings" aria-labelledby="room-settings">
-          <h2 id="room-settings">{isHost ? '房间设置' : '房间信息'}</h2>
-          {isHost && <RoomSettings key={JSON.stringify([room.name, room.visibility, room.capacity])} game={room.game} room={room}
-            busy={busy} onSave={(input) => run('settings', input)} />}
+        <section className="panel waiting-share" aria-labelledby="waiting-invite">
+          <h2 id="waiting-invite">邀请好友</h2>
           <div className="room-controls">
             <div><RulesDialog game={room.game} /></div>
             {room.visibility === 'public' ? <InviteLink link={new URL(roomUrl(room.game.id, room.number), location.origin).href} />
@@ -426,8 +425,13 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
                 </>}
               </>}
           </div>
-          {gameOptions && !canEditOptions && <SavedGameOptions options={gameOptions} />}
         </section>
+        {isHost && <section className="panel room-settings" aria-labelledby="room-settings">
+          <h2 id="room-settings">房间设置</h2>
+          <RoomSettings key={JSON.stringify([room.name, room.visibility, room.capacity])} game={room.game} room={room}
+            busy={busy} onSave={(input) => run('settings', input)} />
+        </section>}
+        {gameOptions && !canEditOptions && <section className="panel"><SavedGameOptions options={gameOptions} /></section>}
         {canEditOptions && gameOptions && <GameOptionsEditor definitions={gameOptions.definitions} values={optionDraft?.values ?? gameOptions.values}
           busy={busy} saving={optionTask.busy} dirty={optionsDirty} stale={optionsStale} error={optionTask.error} notice={optionTask.notice}
           onChange={changeOption} onSave={saveOptions} onReset={() => { setOptionDraft(null); clearOptionStatus(); }} />}
@@ -436,62 +440,67 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
   </Page>;
 
   return <div className="room-workspace phase-enter" data-fixed-table={showGameInformation || undefined} data-phase="playing">
-    {showGameInformation && <div className="risk-felt" aria-hidden="true" />}
+    <header className="room-drawer-header">
+      <h1 id="room-title" tabIndex={-1}>{title}</h1>
+      {!ended && <div className="room-actions">
+        {showGameInformation ? <>
+          <button className="soft-button" type="button" aria-haspopup="dialog" popoverTarget="game-room-details">房间信息</button>
+          <div className="room-header-rules"><RulesDialog game={room.game} /></div>
+        </> : <button className="soft-button match-information-link" type="button" onClick={() => focusSection('room-information')}>房间信息</button>}
+        {match?.status === 'active' && <GameExit room={room} update={returnToRoom} isCurrent={isCurrent} />}
+      </div>}
+    </header>
+    {reconnecting && <p className="room-connection" role="status">连接中断，正在重连…</p>}
+    {error && <div className="room-connection"><p role="alert">{error}</p><button className="soft-button" type="button" onClick={retry}>重新连接</button></div>}
+    <Feedback error={task.error} />
     {match && <MatchPanel key={match.id} room={room} match={match}
-      receivedAt={room.receivedAt} update={update} scoresTarget={scoresTarget} motion={motion} />}
-    <aside className="room-drawer" id="room-information" tabIndex={-1} aria-labelledby="room-title">
-      <header className="room-drawer-header">
-        <h1 id="room-title" title={title}>{title}</h1>
-        <div className="room-actions">
-          {!ended && (showGameInformation
-            ? <button className="text-button" type="button" popoverTarget="game-room-details">房间信息</button>
-            : match && <button className="text-button match-information-link" type="button" onClick={() => focusSection('game-table')}>返回牌桌</button>)}
-          {match?.status === 'active' && <GameExit room={room} update={returnToRoom} isCurrent={isCurrent} />}
-        </div>
+      receivedAt={room.receivedAt} update={update} motion={motion} />}
+    {showGameInformation && !ended && <div ref={roomDetails} className="risk-room-details" id="game-room-details" popover="auto" role="dialog" aria-label="房间信息">
+      <header>
+        <h2>房间信息</h2>
+        <button className="soft-button" type="button" onClick={() => roomDetails.current?.hidePopover()}>关闭</button>
       </header>
-      <Feedback error={error || task.error} />
-      {error && <button className="soft-button room-retry" type="button" onClick={retry}>重新连接</button>}
-      <section className="panel listing room-roster" aria-labelledby="room-seats">
-        <h2 className={showGameInformation ? 'loading-text' : undefined} id="room-seats">座位</h2>
-        {reconnecting && <p role="status">连接中断，正在重连…</p>}
-        {showGameInformation ? <div ref={setScoresTarget} /> : <ul className="seat-list">
-          {room.members.map((member) => <li key={member.id}>{member.seat} 号座 · {member.name}</li>)}
-        </ul>}
-        {!showGameInformation && gameOptions && <SavedGameOptions options={gameOptions} />}
-        {needsSetup && <>
-          <p className="room-status">座位已锁定，等待房主初始化对局。</p>
-          {isHost && <button className="primary" type="button" disabled={task.busy} onClick={() => run('start')}>初始化对局</button>}
-        </>}
-        {showGameInformation && !ended && <div ref={roomDetails} className="risk-room-details" id="game-room-details" popover="auto" role="dialog" aria-label="房间信息">
-          <header>
-            <h2>房间信息</h2>
-            <button className="soft-button" type="button" onClick={() => roomDetails.current?.hidePopover()}>关闭</button>
-          </header>
-          <p className="description">{intro}</p>
-          <p className="description">房间号 {room.number}</p>
-          <p>{room.members.length} / {room.capacity} 人</p>
-          {gameOptions && <SavedGameOptions options={gameOptions} />}
-          <RulesDialog game={room.game} />
-        </div>}
-      </section>
-    </aside>
+      <p className="description">{intro}</p>
+      <p className="description">房间号 {room.number}</p>
+      <p>{room.members.length} / {room.capacity} 人</p>
+      {gameOptions && <SavedGameOptions options={gameOptions} />}
+      <RulesDialog game={room.game} />
+    </div>}
+    {!showGameInformation && <aside className="room-drawer panel" id="room-information" tabIndex={-1} aria-labelledby="room-seats">
+      <h2 id="room-seats">座位</h2>
+      <ul className="seat-list">
+        {room.members.map((member) => <li key={member.id}>{member.seat} 号座 · {member.name}</li>)}
+      </ul>
+      {match && !ended && <button className="soft-button match-information-link" type="button" onClick={() => focusSection('game-table')}>返回牌桌</button>}
+      {gameOptions && <SavedGameOptions options={gameOptions} />}
+      {needsSetup && <>
+        <p className="room-status">座位已锁定，等待房主初始化对局。</p>
+        {isHost && <button className="primary" type="button" disabled={task.busy} onClick={() => run('start')}>初始化对局</button>}
+      </>}
+    </aside>}
     {ended && <MatchEnded key={`ending:${ended.id}`} room={room} match={ended} update={returnToRoom} reopen={reopen} isCurrent={isCurrent} />}
   </div>;
 }
 
 function GameExit({ room, update, isCurrent }: { room: RoomView; update(snapshot: RoomView): void; isCurrent(): boolean }) {
   const confirmation = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const keepPlaying = useRef<HTMLButtonElement>(null);
   const task = useTask();
   const isHost = room.hostId === room.viewerId;
   return <>
-    <button className="soft-button" type="button" onClick={() => confirmation.current?.showModal()}>退出游戏</button>
-    <dialog className="room-confirmation" ref={confirmation} aria-label="确认退出游戏">
+    <button className="soft-button" type="button" ref={trigger} aria-haspopup="dialog" onClick={() => {
+      confirmation.current?.showModal();
+      keepPlaying.current?.focus();
+    }}>退出游戏</button>
+    <dialog className="room-confirmation" ref={confirmation} aria-label="确认退出游戏"
+      onCancel={(event) => { if (task.busy) event.preventDefault(); }} onClose={() => trigger.current?.focus()}>
       <h2>退出游戏？</h2>
       <p>{isHost ? `${room.supportsBots ? '其他真人留在对局时，AI 会接管你的座位，房间将在结算后关闭。' : '其他真人留在对局时，房间将在结算后关闭。'}如果所有真人都退出，本局将取消。`
         : room.supportsBots ? '退出后，AI 会暂代你的座位。此局结束前，你可以从「对局」回到原座。' : '此局结束前，你可以从「对局」回到原座。'}</p>
       <Feedback error={task.error} />
       <div className="room-actions">
-        <button className="soft-button" type="button" autoFocus disabled={task.busy} onClick={() => confirmation.current?.close()}>继续游戏</button>
+        <button className="soft-button" type="button" ref={keepPlaying} disabled={task.busy} onClick={() => confirmation.current?.close()}>继续游戏</button>
         <button className="primary" type="button" disabled={task.busy} onClick={() => void task.run(async () => {
           const continueHere = navigationForCurrentPage();
           const result = await api<RoomView | { left: true }>(`/rooms/${room.id}/exit-game`, 'POST', {
@@ -572,6 +581,7 @@ function MatchEnded({ room, match, update, reopen, isCurrent }: {
     </div>
     <footer>
         <Feedback error={task.error} />
+        <p className="field-help">{match.status === 'finished' && !match.returnToLobby ? '退出后返回原房间。' : '退出后返回游戏大厅。'}</p>
         {match.status === 'cancelled' ? <a className="primary" href={lobby} autoFocus>退出游戏</a>
           : <button className="primary" type="button" autoFocus disabled={task.busy} onClick={() => void task.run(async () => {
             const continueHere = navigationForCurrentPage();

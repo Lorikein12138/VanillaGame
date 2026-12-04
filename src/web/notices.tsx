@@ -3,13 +3,19 @@ import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 type Kind = 'error' | 'success' | 'info';
-type Notice = { id: number; source: string; kind: Kind; text: string };
+type Placement = 'floating' | 'table';
+type Notice = { id: number; source: string; kind: Kind; text: string; placement: Placement };
 type NoticeQueue = {
-  push(source: string, kind: Kind, text: string): void;
+  push(source: string, kind: Kind, text: string, placement?: Placement): void;
   cancel(source: string): void;
 };
 
 const Context = createContext<NoticeQueue | null>(null);
+const TableNoticeContext = createContext<ReactNode>(null);
+
+export function TableNotices() {
+  return useContext(TableNoticeContext);
+}
 
 function VisibleNotice({ notice, remove }: { notice: Notice; remove(id: number): void }) {
   const [leaving, setLeaving] = useState(false);
@@ -25,11 +31,13 @@ function VisibleNotice({ notice, remove }: { notice: Notice; remove(id: number):
   return <div className="app-notice" data-kind={notice.kind} data-leaving={leaving}>{notice.text}</div>;
 }
 
-export function useNoticeSource() {
+export function useNoticeSource(placement: Placement = 'floating', enabled = true) {
   const source = useId();
   const notices = useContext(Context);
-  useEffect(() => () => notices?.cancel(source), [notices, source]);
-  return useCallback((kind: Kind, text: string) => notices?.push(source, kind, text), [notices, source]);
+  useEffect(() => {
+    if (enabled) return () => notices?.cancel(source);
+  }, [enabled, notices, source]);
+  return useCallback((kind: Kind, text: string) => notices?.push(source, kind, text, placement), [notices, placement, source]);
 }
 
 function nativeField(target: EventTarget | null) {
@@ -42,11 +50,13 @@ export function NoticeProvider({ children, scope }: { children: ReactNode; scope
   const [host] = useState(() => document.createElement('div'));
   const layer = useRef<HTMLDivElement>(null);
   const sequence = useRef(0);
-  const active = queue.length > 0;
+  const floating = queue.filter(({ placement }) => placement === 'floating');
+  const table = queue.filter(({ placement }) => placement === 'table');
+  const active = floating.length > 0;
 
-  const push = useCallback((source: string, kind: Kind, text: string) => {
+  const push = useCallback((source: string, kind: Kind, text: string, placement: Placement = 'floating') => {
     if (!text.trim()) return;
-    const notice = { id: ++sequence.current, source, kind, text };
+    const notice = { id: ++sequence.current, source, kind, text, placement };
     setQueue((pending) => [...pending.slice(-2), notice]);
   }, []);
   const remove = useCallback((id: number) => setQueue((pending) => pending.filter((notice) => notice.id !== id)), []);
@@ -122,7 +132,11 @@ export function NoticeProvider({ children, scope }: { children: ReactNode; scope
   }, [scope, push, cancel]);
 
   return <Context.Provider value={notices}>
-    {children}
+    <TableNoticeContext.Provider value={table.length > 0 ? <div className="table-notices" aria-hidden="true">
+      {table.map((notice) => <VisibleNotice key={notice.id} notice={notice} remove={remove} />)}
+    </div> : null}>
+      {children}
+    </TableNoticeContext.Provider>
     {createPortal(<>
       <div aria-live="assertive" aria-relevant="additions text" className="notice-live" role={queue.some(({ kind }) => kind === 'error') ? 'alert' : undefined}>
         {queue.filter(({ kind }) => kind === 'error').map(({ id, text }) => <div key={id}>{text}</div>)}
@@ -131,7 +145,7 @@ export function NoticeProvider({ children, scope }: { children: ReactNode; scope
         {queue.filter(({ kind }) => kind !== 'error').map(({ id, text }) => <div key={id}>{text}</div>)}
       </div>
       <div ref={layer} popover="manual" aria-hidden="true" className="notice-layer" data-active={active}>
-        {queue.map((notice) => <VisibleNotice key={notice.id} notice={notice} remove={remove} />)}
+        {floating.map((notice) => <VisibleNotice key={notice.id} notice={notice} remove={remove} />)}
       </div>
     </>, host)}
   </Context.Provider>;

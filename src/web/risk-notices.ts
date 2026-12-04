@@ -51,7 +51,7 @@ export interface RiskMotionBatch {
 
 export function useRiskNotices(room: RoomView | undefined) {
   const [motion, setMotion] = useState<RiskMotionBatch>();
-  const push = useNoticeSource();
+  const push = useNoticeSource('table', Boolean(room));
   const seenWaiting = useRef(false);
   const consumed = useRef<{ key: string; through: number }>(undefined);
   useLayoutEffect(() => {

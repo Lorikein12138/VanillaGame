@@ -56,6 +56,13 @@ test('broadcasts public draws and targets to both players, and keeps only the ne
     const firstMessage = /抽到 5 点。/;
     await expect(ownToast.filter({ hasText: firstMessage })).toHaveCount(1);
     await expect(friendToast.filter({ hasText: firstMessage })).toHaveCount(1);
+    for (const member of [page, friend]) {
+      const batch = member.locator('.table-notices');
+      await expect(batch).toContainText(firstMessage);
+      const panel = await member.locator('.risk-table').boundingBox();
+      const notice = await batch.boundingBox();
+      expect(notice!.y).toBeGreaterThanOrEqual(panel!.y + panel!.height);
+    }
     const lastDraw = (member: Page) => member.getByRole('group', { name: '最近抽到的牌' }).locator('.risk-last-drawer');
     const hostName = await lastDraw(page).textContent();
     expect(hostName).toMatch(/游客/);
@@ -127,12 +134,16 @@ test('reports repeated failed moves without shifting the canvas, and leaves unkn
     }
     await page.route(`**${actions}`, (route) => route.fulfill({ status: 500, json: {} }), { times: 1 });
     await draw.click();
-    await expect(toast).toContainText('未能确认操作结果');
+    const pendingError = canvas.getByRole('alert');
+    await expect(pendingError).toContainText('未能确认操作结果');
+    await expect(toast).toHaveCount(0);
     const retry = page.getByRole('button', { name: '重试操作' });
     await expect(retry).toBeVisible();
     expect(await canvas.boundingBox()).toEqual(before);
     expect(await draw.boundingBox()).toEqual(drawBefore);
-    await expect(toast).toHaveCount(0, { timeout: 4400 });
+    await page.clock.install();
+    await page.clock.fastForward(3500);
+    await expect(pendingError).toBeVisible();
     await expect(retry).toBeVisible();
   } finally {
     await page.context().close();

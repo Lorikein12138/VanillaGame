@@ -7,7 +7,7 @@ import { center, pointer } from '../fixtures/browser-pointer.ts';
 import { startRoomFixture } from '../fixtures/rooms.ts';
 
 const board = (page: Page) => page.getByRole('region', { name: '对局', exact: true });
-const hand = (page: Page) => board(page).getByRole('group', { name: '手牌' });
+const hand = (page: Page) => board(page).getByRole('region', { name: '手牌' });
 const card = (page: Page, seat: number, index: number) => hand(page).getByRole('button', { name: cardLabel(seat, index) });
 const drop = (page: Page) => board(page).locator('.card-drop');
 const preview = (page: Page) => page.locator('.card-preview');

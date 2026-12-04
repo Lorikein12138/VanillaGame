@@ -15,15 +15,15 @@ async function delayResponse(page: Page, pattern: string) {
   return { entered: entered.promise, release: () => finished.resolve() };
 }
 
-async function expectLoading(scope: Page | Locator, message: string) {
+async function expectLoading(scope: Page | Locator, message: string, messageVisible = false) {
   const status = scope.getByRole('status').filter({ hasText: message });
   const text = status.locator('.loading-text');
   const glyph = status.locator('.loading-glyph');
   await expect(glyph).toBeVisible();
   await expect(glyph).toHaveAttribute('aria-hidden', 'true');
   await expect(text).toHaveText(message);
-  await expect(text).toHaveCSS('clip-path', 'inset(50%)');
-  await expect(text).toHaveCSS('width', '1px');
+  await expect(text).toHaveCSS('clip-path', messageVisible ? 'none' : 'inset(50%)');
+  if (!messageVisible) await expect(text).toHaveCSS('width', '1px');
   expect(await status.ariaSnapshot()).toContain(message);
   return glyph;
 }
@@ -32,12 +32,20 @@ async function expectWithinViewport(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()!.width);
 }
 
-function buttonLayout(button: Locator) {
-  return button.evaluate((element) => {
+async function buttonLayout(button: Locator) {
+  const layout = await button.evaluate((element) => {
     const { left, top, width, height } = element.getBoundingClientRect();
     const parent = element.parentElement!.getBoundingClientRect();
-    return [left - parent.left, top - parent.top, width, height].map((value) => Math.round(value * 64));
+    const label = element.querySelector('.loading-button-label')!.getBoundingClientRect();
+    const units = (...values: number[]) => values.map((value) => Math.round(value * 64));
+    return {
+      button: units(left - parent.left, top - parent.top, width, height),
+      label: units(label.left - left, label.top - top, label.width, label.height),
+      center: units(label.left + label.width / 2 - left - width / 2, label.top + label.height / 2 - top - height / 2),
+    };
   });
+  expect(layout.center.every((offset) => Math.abs(offset) <= 64)).toBe(true);
+  return layout;
 }
 
 test('shows decorative rings in the game directory, lobby and public room list', async ({ page, context }) => {
@@ -49,7 +57,7 @@ test('shows decorative rings in the game directory, lobby and public room list',
     gates.push(directory);
     await page.goto(fixture.origin);
     await directory.entered;
-    const ring = await expectLoading(page, '正在加载游戏目录…');
+    const ring = await expectLoading(page, '正在加载游戏目录…', true);
     await expect(ring).toHaveCSS('animation-name', 'loading-rotate');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(ring).toHaveCSS('animation-name', 'none');
@@ -95,6 +103,7 @@ test('shows decorative rings in the game directory, lobby and public room list',
     await expect(emptyState).toBeVisible();
     await expect(refresh).toBeEnabled();
     await expect(refresh.locator('.loading-glyph')).toBeHidden();
+    expect(await buttonLayout(refresh)).toEqual(before);
   } finally {
     for (const gate of gates) gate.release();
     await context.close();
@@ -125,11 +134,13 @@ test('keeps match and invite controls named and shows room loading in place', as
     const locateRoom = await delayResponse(page, `**/api/room-directory/${fixtureGame.id}/${publicRoom.number}`);
     const readRoom = await delayResponse(page, `**/api/rooms/${publicRoom.id}`);
     gates.push(matchResponse, locateRoom, readRoom);
+    const matchLayout = await buttonLayout(match);
     await match.click();
     await matchResponse.entered;
     await expect(match).toBeDisabled();
     await expect(match.locator('.loading-glyph')).toBeVisible();
     await expect(page.getByText('正在匹配公开房间…')).toHaveCSS('clip-path', 'inset(50%)');
+    expect(await buttonLayout(match)).toEqual(matchLayout);
     await expect(page.getByRole('button', { name: '刷新' }).locator('.loading-glyph')).toBeHidden();
     matchResponse.release();
     await locateRoom.entered;
@@ -149,11 +160,13 @@ test('keeps match and invite controls named and shows room loading in place', as
     const enter = invite.getByRole('button', { name: '加入房间' });
     const inviteResponse = await delayResponse(page, '**/api/rooms/join-invite');
     gates.push(inviteResponse);
+    const inviteLayout = await buttonLayout(enter);
     await enter.click();
     await inviteResponse.entered;
     await expect(enter).toBeDisabled();
     await expect(enter.locator('.loading-glyph')).toBeVisible();
     await expect(invite.getByText('正在加入房间…')).toHaveCSS('clip-path', 'inset(50%)');
+    expect(await buttonLayout(enter)).toEqual(inviteLayout);
     await expectWithinViewport(page);
     inviteResponse.release();
     await expect(page.getByRole('heading', { name: privateRoom.name })).toBeVisible();
@@ -183,6 +196,7 @@ test('keeps submit labels and button bounds during account and admin activity', 
     profile.release();
     await expect(page.getByRole('status')).toHaveText('资料已保存。');
     await expect(save.locator('.loading-glyph')).toBeHidden();
+    expect(await buttonLayout(save)).toEqual(dimensions);
 
     const session = await delayResponse(page, '**/api/admin/session');
     gates.push(session);

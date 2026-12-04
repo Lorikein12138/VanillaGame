@@ -72,7 +72,7 @@ function MyRoomsPanel({ viewerId }: { viewerId: string }) {
 }
 
 export function MyMatchesPage({ player }: { player: { id: string } }) {
-  return <Page title="对局" workbench>
+  return <Page className="records-page" title="对局" workbench>
     <div className="my-matches-layout">
       <MyRoomsPanel viewerId={player.id} />
     </div>

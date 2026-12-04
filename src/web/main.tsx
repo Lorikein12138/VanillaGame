@@ -92,8 +92,10 @@ class RouteErrorBoundary extends Component<{ children: ReactNode; fallback?: Rea
     if (this.props.fallback) return this.props.fallback;
     return <div className="route-view">
       <Page title="页面加载失败" workbench>
-        <Feedback error="此页面暂时无法加载。可以重新加载当前页面。" />
-        <button className="soft-button" type="button" onClick={() => location.reload()}>重新加载当前页面</button>
+        <div className="form-panel">
+          <p className="inline-error" role="alert">此页面暂时无法加载。</p>
+          <button className="soft-button" type="button" onClick={() => location.reload()}>重新加载当前页面</button>
+        </div>
       </Page>
     </div>;
   }

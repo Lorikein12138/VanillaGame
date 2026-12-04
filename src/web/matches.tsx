@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState } from 'react';
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react';
 import type { GameView, JsonValue, MatchDecision, MatchView, RoomView } from '../shared/platform.ts';
 import { legacyRiskGame, riskGame } from '../shared/risk-300.ts';
 import { ApiError, api, useTask } from './api.ts';
@@ -31,8 +31,10 @@ export function hasGameInformation(room: RoomView) {
 
 function DefaultGamePanel({ view, revision, submit, busy }: GamePanelProps) {
   return <>
-    <p className="match-current" role="status">{view.summary}</p>
-    <CardActions hand={view.cardPlay?.hand ?? []} actions={view.actions} busy={busy} submit={submit} />
+    <div className="match-turn">
+      <p className="match-current" role="status">{view.summary}</p>
+      <CardActions hand={view.cardPlay?.hand ?? []} actions={view.actions} busy={busy} submit={submit} />
+    </div>
     {view.cardPlay && <CardPlay hand={view.cardPlay.hand} actions={view.actions} revision={revision} busy={busy} submit={submit} />}
   </>;
 }
@@ -120,8 +122,46 @@ export function MatchPanel({ room, match, receivedAt, update, motion }: {
 }) {
   const task = useMatchCommand<PendingMove, RoomView>(room, update, update);
   const active = match.status === 'active';
+  const panel = useRef<HTMLElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const actionFocus = useRef<{ element: Element | null; watch: AbortController } | undefined>(undefined);
+  const commandError = task.pending && task.error;
+
+  function watchActionFocus() {
+    actionFocus.current?.watch.abort();
+    actionFocus.current = undefined;
+    const element = document.activeElement;
+    if (element !== document.body && !panel.current?.contains(element)) return;
+    const watch = new AbortController();
+    actionFocus.current = { element, watch };
+    document.addEventListener('focusin', (event) => {
+      if (event.target !== element && event.target !== document.body) watch.abort();
+    }, { signal: watch.signal });
+    document.addEventListener('pointerdown', (event) => {
+      if (event.target instanceof Node && (element === document.body || !element?.contains(event.target))) watch.abort();
+    }, { signal: watch.signal, capture: true });
+    window.addEventListener('blur', () => watch.abort(), { signal: watch.signal });
+  }
+
+  useLayoutEffect(() => () => actionFocus.current?.watch.abort(), []);
+  useLayoutEffect(() => {
+    const origin = actionFocus.current;
+    if (!origin || (active && task.pending && (task.busy || !commandError))) return;
+    actionFocus.current = undefined;
+    const moved = origin.watch.signal.aborted;
+    origin.watch.abort();
+    const focused = document.activeElement;
+    const button = retryButton.current;
+    if (!active || !commandError || moved || !button || !document.hasFocus()
+      || (focused !== origin.element && focused !== document.body)
+      || document.querySelector('dialog[open], [popover]:popover-open:not(.notice-layer)')) return;
+    button.focus({ preventScroll: true });
+    button.scrollIntoView({ behavior: 'instant', block: 'nearest', inline: 'nearest' });
+  }, [active, commandError, task.busy, task.pending]);
+
   function submit(move: JsonValue) {
-    if (!active) return;
+    if (!active || task.busy || task.pending) return;
+    watchActionFocus();
     task.submit({ action: 'move', matchId: match.id, presenceGeneration: room.viewerPresenceGeneration, move });
   }
 
@@ -130,16 +170,21 @@ export function MatchPanel({ room, match, receivedAt, update, motion }: {
     view: match.view, revision: room.revision, room, receivedAt, active, decision: active ? match.decision : undefined,
     submit, busy: !active || task.busy || !!task.pending,
   };
-  const commandStatus = active && <div className="match-command-status">
+  const commandStatus = active && (task.busy || task.pending) && <div className="match-command-status">
     {task.busy ? <LoadingIndicator message="正在确认操作…" inline /> : task.pending && <>
-      <p className="field-help">操作待确认</p>
-      <button className="soft-button match-retry" type="button" onClick={task.retry}>重试操作</button>
+      {commandError && <p className="match-command-error" role="alert">
+        {typeof commandError === 'string' ? commandError : commandError.text}
+      </p>}
+      <button className="soft-button match-retry" type="button" ref={retryButton} onClick={() => {
+        watchActionFocus();
+        task.retry();
+      }}>重试操作</button>
     </>}
   </div>;
-  return <section className={presentation ? 'match-panel game-match-panel' : 'panel match-panel'} id="game-table"
+  return <section ref={panel} className={presentation ? 'match-panel game-match-panel' : 'panel match-panel generic-match-panel'} id="game-table"
     tabIndex={-1} aria-labelledby="match-heading" aria-busy={task.busy || undefined}>
     <header className={presentation ? 'loading-text' : 'match-heading'}><h2 id="match-heading">对局</h2></header>
-    {active && <Feedback error={task.error} />}
+    {active && <Feedback error={task.pending ? undefined : task.error} />}
     {presentation ? <Suspense fallback={<LoadingIndicator message="正在加载牌桌…" />}>
       <RiskPresentation {...props} motion={motion} commandStatus={commandStatus} />
     </Suspense> : <>{commandStatus}<DefaultGamePanel {...props} /></>}

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Player } from '../shared/platform.ts';
 import { ApiError, errorText } from './api.ts';
 import { AuthPage } from './auth-page.tsx';
-import { Feedback, LoadingIndicator, Page } from './components.tsx';
+import { LoadingIndicator, Page } from './components.tsx';
 import { navigationForCurrentPage } from './navigation.ts';
 import { checkEntrySession, resolveRoom } from './room-entry.ts';
 import type { InviteTarget } from './room-entry.ts';
@@ -72,7 +72,7 @@ export function RoomAddressPage({ gameId, number, code, restoreOnly, player, loa
 
   return <Page title="房间" backHref={gameId ? gameUrl(gameId) : '/'} backLabel={gameId ? '大厅' : '主页'}>
     <div className="panel form-panel">
-      {!loggingIn && <Feedback error={failure ? errorText(failure) : undefined} />}
+      {failure ? <p className="inline-error" role="alert">{errorText(failure)}</p> : null}
       {(loading || (player && !failure)) && <LoadingIndicator message="正在进入房间…" />}
       {!!failure && <div className="form-links">
         {canRetry && playerId && <button className="soft-button" type="button" onClick={() => setAttempt({ playerId, join: retryJoin })}>重试进入房间</button>}

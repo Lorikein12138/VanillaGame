@@ -8,6 +8,7 @@ import { hasGameInformation, MatchPanel } from './matches.tsx';
 import { RoomSettings } from './room-settings.tsx';
 import { outcomeLabels, rememberResult, resultDateFormat } from './results.ts';
 import { currentPageGuard, navigate, navigationForCurrentPage } from './navigation.ts';
+import { TableNotices } from './notices.tsx';
 import { useRiskNotices } from './risk-notices.ts';
 import { gameIdFromPath, gameUrl, matchQuery, pathSegment, privateInviteUrl, roomUrl } from './routes.ts';
 import { useFocusedGame } from './workbench-mode.ts';
@@ -19,19 +20,19 @@ function RoomEnded({ end, backHref, onReopen }: { end: RoomEnd; backHref: string
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
-  return <dialog className="room-ended" ref={dialog} aria-labelledby="room-ended-title"
+  return <dialog className="room-ended" ref={dialog} aria-labelledby="room-ended-title" aria-describedby="room-ended-details"
     onCancel={(event) => event.preventDefault()}>
     <h2 id="room-ended-title">{end.code === 'GAME_DISABLED' ? '游戏已停用'
       : end.code === 'MATCH_CHANGED' ? '此局已结束' : end.code === 'MATCH_SEAT_EXITED' ? '此连接已退出游戏'
         : end.code === 'MATCH_HOST_EXITED' ? '已退出游戏' : '房间连接已结束'}</h2>
-    <Feedback error={end.message} />
-    <a className="primary" href={backHref} onClick={onReopen && ((event) => {
+    <p className="description" id="room-ended-details">{end.message}</p>
+    <div className="room-actions"><a className="primary" href={backHref} onClick={onReopen && ((event) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       onReopen(backHref);
     })}>
       {end.code === 'MATCH_CHANGED' ? '退出游戏' : end.code === 'MATCH_SEAT_EXITED' ? '重新进入'
-      : backHref === '/' ? '返回主页' : '返回大厅'}</a>
+      : backHref === '/' ? '返回主页' : '返回大厅'}</a></div>
   </dialog>;
 }
 
@@ -183,19 +184,21 @@ function useRoom(id: string, viewerId: string, isCurrent: () => boolean, reopen:
   return { room, update, returnToRoom, end, reconnecting, error, retry: () => { setError(''); retry((current) => current + 1); } };
 }
 
-function InviteLink({ link, label = '邀请链接', copy = '复制链接' }: { link: string; label?: string; copy?: string }) {
+function InviteLink({ link, label = '邀请链接', copy = '复制链接', short = false }: {
+  link: string; label?: string; copy?: string; short?: boolean;
+}) {
   const task = useTask();
-  const input = useRef<HTMLInputElement>(null);
-  return <div className="room-controls">
+  const input = useRef<HTMLTextAreaElement>(null);
+  return <div className="waiting-invite-link" data-short={short || undefined}>
     <label className="field">{label}
-      <input ref={input} readOnly value={link} onFocus={(event) => event.currentTarget.select()} />
+      <textarea ref={input} readOnly rows={2} value={link} onFocus={(event) => event.currentTarget.select()} />
     </label>
     <button className="soft-button" type="button" disabled={task.busy} onClick={() => void task.run(async () => {
-      input.current?.select();
       try {
         await navigator.clipboard.writeText(link);
       } catch {
         input.current?.focus();
+        input.current?.select();
         throw new Error('请手动复制已选中的内容。');
       }
       return `${label}已复制。`;
@@ -233,7 +236,7 @@ export function RoomPage({ id, player }: { id: string; player: Player }) {
 
 function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: Player; reopen: (href: string) => void; isCurrent: () => boolean }) {
   const { room, update, returnToRoom, end, reconnecting, error, retry } = useRoom(id, player.id, isCurrent, reopen);
-  const motion = useRiskNotices(room);
+  const motion = useRiskNotices(end ? undefined : room);
   const task = useTask();
   const optionTask = useTask();
   const clearOptionStatus = optionTask.clear;
@@ -344,17 +347,16 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
   </Page>;
 
 
-  if (waiting) return <Page title={title} intro={intro} backHref={backHref} backLabel="大厅"
+  if (waiting) return <Page className="waiting-page" title={title} intro={`${intro} · 房间号 ${room.number}`} backHref={backHref} backLabel="大厅"
     titleAction={<button className="soft-button room-leave" type="button" disabled={busy}
       onClick={() => run('leave', { waitingMatchId: room.waitingMatchId })}>退出房间</button>}>
-    <p className="description room-address">房间号 {room.number}</p>
     <div className="waiting-layout phase-enter">
       <section className="panel waiting-seats" aria-labelledby="room-seats">
         <header className="section-heading">
           <h2 id="room-seats">座位</h2>
           <span aria-label="已入座和总座位数">{room.members.length} / {room.capacity}</span>
         </header>
-        {me && <div className="room-controls">
+        {me && <div className="waiting-start">
           <p className="description waiting-status" role="status">{reconnecting ? '连接中断，正在重连…'
             : optionsDirty ? '请先保存或还原游戏设置，再开始游戏。'
               : isHost && !allReady && (room.members.length < room.game.minPlayers
@@ -409,11 +411,10 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
         {error && <button className="soft-button" type="button" onClick={retry}>重新连接</button>}
 
       </section>
-      <div className="waiting-side">
-        <section className="panel waiting-share" aria-labelledby="waiting-invite">
+      <div className="panel waiting-side">
+        <section className="waiting-share" aria-labelledby="waiting-invite">
           <h2 id="waiting-invite">邀请好友</h2>
           <div className="room-controls">
-            <div><RulesDialog game={room.game} /></div>
             {room.visibility === 'public' ? <InviteLink link={new URL(roomUrl(room.game.id, room.number), location.origin).href} />
               : isHost && <>
                 <button className="soft-button" type="button" disabled={busy} onClick={() => run('invite')}>
@@ -421,17 +422,18 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
                 </button>
                 {inviteCode && <>
                   <InviteLink link={new URL(privateInviteUrl(room.game.id, room.number, inviteCode), location.origin).href} />
-                  <InviteLink link={inviteCode} label="邀请码" copy="复制邀请码" />
+                  <InviteLink link={inviteCode} label="邀请码" copy="复制邀请码" short />
                 </>}
               </>}
           </div>
+          <div className="waiting-rules"><RulesDialog game={room.game} buttonClassName="text-button" /></div>
         </section>
-        {isHost && <section className="panel room-settings" aria-labelledby="room-settings">
+        {isHost && <section className="room-settings" aria-labelledby="room-settings">
           <h2 id="room-settings">房间设置</h2>
           <RoomSettings key={JSON.stringify([room.name, room.visibility, room.capacity])} game={room.game} room={room}
             busy={busy} onSave={(input) => run('settings', input)} />
         </section>}
-        {gameOptions && !canEditOptions && <section className="panel"><SavedGameOptions options={gameOptions} /></section>}
+        {gameOptions && !canEditOptions && <section><SavedGameOptions options={gameOptions} /></section>}
         {canEditOptions && gameOptions && <GameOptionsEditor definitions={gameOptions.definitions} values={optionDraft?.values ?? gameOptions.values}
           busy={busy} saving={optionTask.busy} dirty={optionsDirty} stale={optionsStale} error={optionTask.error} notice={optionTask.notice}
           onChange={changeOption} onSave={saveOptions} onReset={() => { setOptionDraft(null); clearOptionStatus(); }} />}
@@ -455,6 +457,7 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
     <Feedback error={task.error} />
     {match && <MatchPanel key={match.id} room={room} match={match}
       receivedAt={room.receivedAt} update={update} motion={motion} />}
+    {match && <TableNotices />}
     {showGameInformation && !ended && <div ref={roomDetails} className="risk-room-details" id="game-room-details" popover="auto" role="dialog" aria-label="房间信息">
       <header>
         <h2>房间信息</h2>
@@ -549,6 +552,7 @@ function MatchEnded({ room, match, update, reopen, isCurrent }: {
     workspace?.querySelectorAll<HTMLElement>(':popover-open').forEach((popover) => popover.hidePopover());
     workspace?.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach((open) => open.close());
     panel.showModal();
+    panel.querySelector<HTMLElement>('footer > :is(button, a)')?.focus({ preventScroll: true });
     return () => panel.close();
   }, []);
 
@@ -561,7 +565,7 @@ function MatchEnded({ room, match, update, reopen, isCurrent }: {
   const elapsed = match.ending && durationLabel(match.ending.startedAt, match.ending.endedAt);
   return <dialog className="match-ended-panel" ref={dialog} aria-labelledby="match-ended-heading" onCancel={(event) => event.preventDefault()}>
     <header><h2 id="match-ended-heading">{match.status === 'cancelled' ? '房主已退出，游戏结束' : '游戏结束'}</h2></header>
-    <div className="match-ended-details">
+    <div className="match-ended-details" tabIndex={0} role="region" aria-label="结算详情">
       {match.status === 'cancelled' && <p>本局不计入战绩。</p>}
       <dl className="match-ended-summary">
         {result && <>

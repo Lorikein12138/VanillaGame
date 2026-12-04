@@ -20,7 +20,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  gap: var(--space-5);
+  gap: var(--space-3);
 }
 .risk-center { display: grid; align-content: start; min-width: 0; gap: var(--space-4); }
 .risk-round {
@@ -80,18 +80,28 @@
 .risk-deck { box-shadow: 0 2px 0 var(--color-paper), 0 3px 0 var(--color-field-border), 0 5px 0 var(--color-divider); }
 .risk-deck img { width: 100%; height: 100%; object-fit: cover; }
 .risk-empty-card { color: var(--color-muted); font-size: .85rem; }
+.risk-action-slot { position: relative; width: min(100%, 480px); justify-self: center; }
 .risk-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  width: min(100%, 480px);
-  justify-self: center;
   gap: var(--space-2);
 }
-.risk-actions button { min-width: 0; min-height: 44px; padding: 5px var(--space-2); line-height: 1.25; overflow-wrap: anywhere; }
+.risk-actions button { width: 100%; min-width: 0; min-height: 44px; padding: 5px var(--space-2); line-height: 1.25; overflow-wrap: anywhere; }
 .risk-actions > button:only-child { grid-column: 1 / -1; }
-.risk-actions > .risk-target { display: block; text-align: start; }
-.risk-target > span { color: var(--color-muted); white-space: nowrap; }
 .risk-settle { white-space: nowrap; }
+.risk-target-instruction { display: grid; min-height: 44px; place-items: center; padding-inline: var(--space-2); border-radius: var(--control-radius); background: var(--color-surface); color: var(--color-accent-hover); font-weight: 650; text-align: center; }
+.risk-board .match-command-status {
+  z-index: 4;
+  justify-content: center;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-field-border);
+  border-radius: var(--control-radius);
+  background: var(--color-table);
+  box-shadow: var(--shadow-surface);
+}
+.risk-board .match-command-error { font-size: .84rem; }
+.risk-board .match-command-status .loading-text { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+.risk-action-slot > .match-command-status { position: absolute; inset: calc(-1 * var(--space-1)) 0; padding-block: 0; }
 
 .risk-motion { position: fixed; inset: 0; z-index: 3; overflow: hidden; pointer-events: none; }
 .risk-motion-flight, .risk-motion-mark, .risk-motion-reveal { position: absolute; }
@@ -209,7 +219,24 @@
   border-radius: 4px;
 }
 .risk-card-large { width: 100%; height: 100%; border: 0; border-radius: 0; }
-.risk-card img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.risk-card[data-special='true'] {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) minmax(14px, 24%);
+  justify-items: center;
+}
+.risk-card-art { position: relative; width: 100%; min-height: 0; overflow: hidden; }
+.risk-card-art img {
+  position: absolute;
+  inset: calc(50% + var(--card-art-y)) auto auto calc(50% + var(--card-art-x));
+  width: var(--card-art-size);
+  max-width: none;
+  height: auto;
+  translate: -50% -50%;
+}
+.risk-card[data-risk-card='freeze'] { --card-art-size: 152%; --card-art-x: 7%; --card-art-y: -7%; }
+.risk-card[data-risk-card='bomb'] { --card-art-size: 160%; --card-art-x: -4%; --card-art-y: -2.5%; }
+.risk-card[data-risk-card='settle'] { --card-art-size: 158%; --card-art-x: -5%; --card-art-y: 7%; }
+.risk-card[data-risk-card='shield'] { --card-art-size: 158%; --card-art-x: 8.5%; --card-art-y: 6%; }
 .risk-card strong {
   position: absolute;
   inset: auto auto 5% 50%;
@@ -226,7 +253,16 @@
   font-variant-numeric: lining-nums tabular-nums;
   white-space: nowrap;
 }
-.risk-card[data-special='true'] strong { font-size: clamp(.66rem, 21cqi, 1.1rem); }
+.risk-card[data-special='true'] strong {
+  position: static;
+  align-self: start;
+  translate: none;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: clamp(.6rem, 19cqi, 1.04rem);
+}
 .risk-card[data-special='false'] { background: var(--color-surface); color: var(--color-accent); }
 .risk-card[data-special='false'] strong {
   inset: 50% auto auto 50%;
@@ -240,6 +276,7 @@
 }
 .risk-card-corner { position: absolute; inset: 8% auto auto 9%; font: 700 clamp(.62rem, 21cqi, 1rem)/1 var(--font-display); }
 .risk-card-corner:last-child { inset: auto 9% 8% auto; rotate: 180deg; }
+.risk-seating { min-width: 0; }
 .risk-scores {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -253,21 +290,26 @@
 .risk-scores > li {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr) 44px;
-  grid-template-areas: "seat player player" "tags tags cards";
-  grid-template-rows: auto minmax(44px, auto);
-  align-items: start;
+  grid-template-areas: "seat player cards";
+  grid-template-rows: minmax(44px, auto);
+  align-content: start;
+  align-items: center;
   min-width: 0;
-  column-gap: 4px;
-  padding: var(--space-2);
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--color-divider);
   border-radius: var(--control-radius);
   background: var(--color-surface);
 }
 .risk-scores li[data-current='true'] { border-color: var(--color-accent); background: #f6e5d6; }
-.risk-scores .seat-number { grid-area: seat; align-self: start; margin: 0; min-width: 26px; min-height: 26px; font-size: .83rem; }
+.risk-target { grid-column: 1 / -1; width: 100%; padding-inline: var(--space-1); border-color: transparent; background: color-mix(in srgb, var(--color-accent) 9%, var(--color-surface)); color: var(--color-accent-hover); }
+@media (hover: hover) {
+  .risk-target:hover:not(:disabled) { border-color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 15%, var(--color-surface)); color: var(--color-accent-hover); }
+}
+.risk-scores .seat-number { grid-area: seat; margin: 0; min-width: 26px; min-height: 26px; font-size: .83rem; }
 .risk-player-heading { grid-area: player; display: grid; min-width: 0; line-height: 1.25; }
 .risk-player-heading strong { line-height: 1.4; overflow-wrap: anywhere; }
-.risk-player-tags { grid-area: tags; align-self: center; display: flex; flex-wrap: wrap; min-width: 0; gap: 3px; }
+.risk-player-tags { grid-column: 1 / -1; display: flex; flex-wrap: wrap; min-width: 0; gap: 3px; }
 .risk-player-tag {
   display: inline-block;
   padding: 1px 4px;
@@ -344,27 +386,35 @@
 .risk-room-details[popover] > .soft-button { margin-block-start: var(--space-3); }
 
 @media (min-width: 1024px) {
+  .room-workspace[data-fixed-table='true'] { max-width: 1000px; }
   .risk-table {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 2.7fr) minmax(0, 1fr);
-    grid-template-rows: repeat(var(--risk-slots), minmax(min-content, max-content));
-    column-gap: var(--space-5);
-    row-gap: var(--space-2);
+    width: min(100%, 932px);
+    margin-inline: auto;
+    grid-template-columns: minmax(155px, 190px) minmax(0, 1fr) minmax(155px, 190px);
+    grid-template-rows: auto 1fr;
+    align-items: start;
+    gap: var(--space-3) var(--space-4);
   }
-  .risk-center { grid-column: 2; grid-row: 1 / span var(--risk-slots); }
-  .risk-scores {
+  .risk-center { grid-area: 1 / 2; }
+  .risk-table > .risk-hand-seat { grid-area: 2 / 2; }
+  .risk-seating {
+    display: grid;
     grid-column: 1 / -1;
-    grid-row: 1 / span var(--risk-slots);
+    grid-row: 1 / span 2;
     grid-template-columns: subgrid;
-    grid-template-rows: subgrid;
-    padding-block: 0;
     pointer-events: none;
   }
-  .risk-scores > li { grid-column: 1; grid-row: var(--risk-row); align-self: start; pointer-events: auto; }
+  .risk-scores { grid-column: 1 / -1; grid-template-columns: subgrid; }
+  .risk-scores > li { grid-column: 1; grid-row: var(--risk-row); pointer-events: auto; }
   .risk-scores > li[data-rail='end'] { grid-column: 3; }
+  .risk-preview { pointer-events: auto; }
+}
+@media (min-width: 740px) and (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) {
+  .risk-table { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start; }
+  .risk-table > .risk-hand-seat { grid-column: 1 / -1; }
 }
 @media (max-width: 767px) {
   .room-workspace[data-fixed-table='true'] { width: min(100% - 16px, var(--content-width)); margin-top: 8px; }
-  .risk-table { gap: var(--space-4); }
   .risk-center { gap: var(--space-3); }
   .risk-round { font-size: .92rem; }
   .risk-scores > li { padding: var(--space-1); }
@@ -372,9 +422,11 @@
   .risk-piles { gap: var(--space-2); }
 }
 @media (max-width: 349px) {
-  .risk-scores { gap: var(--space-1); }
   .risk-scores > li { grid-template-columns: 24px minmax(0, 1fr) 44px; column-gap: 2px; }
+  .risk-scores > li:is([data-own], [data-wide-name]) { grid-template-areas: "seat player player" "tags tags cards"; grid-template-rows: auto auto; }
+  .risk-scores > li:is([data-own], [data-wide-name]) .risk-player-tags { grid-area: tags; }
   .risk-scores .seat-number { min-width: 23px; min-height: 23px; }
   .risk-player-heading { font-size: .9rem; }
+  .risk-seat-score { font-size: .74rem; white-space: nowrap; }
   .risk-player-tag { font-size: .69rem; }
 }

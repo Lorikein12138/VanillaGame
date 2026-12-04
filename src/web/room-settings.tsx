@@ -37,7 +37,7 @@ export function RoomSettings({ game, room, defaultName, busy, onSave }: {
     onSave({ name: name.trim(), visibility, capacity: Number(field(data, 'capacity')) });
   }
 
-  return <form onSubmit={submit}>
+  return <form className="room-settings-form" onSubmit={submit}>
     <fieldset disabled={busy}>
       <label className="field">房间名称
         <input name="name" required value={name} onChange={(event) => setName(event.currentTarget.value)}
@@ -47,7 +47,7 @@ export function RoomSettings({ game, room, defaultName, busy, onSave }: {
       <p className="field-help room-name-help" id={nameHelp} data-invalid={showNameError || undefined}>
         {showNameError ? `请输入 1–${limits.roomName} 个字符。` : `最多 ${limits.roomName} 个字符，汉字按一个计。`}
       </p>
-      <div className="field-row">
+      <div className="room-settings-options">
         <fieldset className="field room-visibility" aria-describedby={visibilityHelp}>
           <legend>可见范围</legend>
           <div>{visibilityOptions.map(({ value, label }) => <label key={value}>
@@ -56,7 +56,7 @@ export function RoomSettings({ game, room, defaultName, busy, onSave }: {
           </label>)}</div>
           <p className="field-help" id={visibilityHelp}>{visibility === 'public' ? '其他玩家可从大厅加入。' : '其他玩家凭邀请码加入。'}</p>
         </fieldset>
-        <label className="field">座位数
+        <label className="field room-capacity">座位数
           <input type="number" name="capacity" inputMode="numeric" min={minCapacity}
             max={game.maxPlayers} required defaultValue={room?.capacity ?? game.maxPlayers} />
         </label>

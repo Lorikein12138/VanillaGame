@@ -26,7 +26,7 @@ export function AccountPage({ player, onPlayer }: { player: Player; onPlayer: (p
     });
   }
 
-  return <Page title="我的账户" intro="管理昵称、战绩可见性和当前登录状态。" workbench>
+  return <Page className="account-page" title="我的账户" intro="管理昵称、战绩可见性和当前登录状态。" workbench>
     <div className="account-layout">
       <div className="account-identity">
         <div>

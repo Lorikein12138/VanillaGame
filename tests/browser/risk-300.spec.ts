@@ -424,10 +424,12 @@ test('keeps the legacy eight players and every hand card accessible with public 
     await expect(scores.getByText('AI', { exact: true })).toHaveCount(0);
     await expect(players).toHaveCount(8);
     await expect(players.first().getByText('当前行动', { exact: true })).toBeVisible();
-    const targets = actions.getByRole('button');
+    const targets = actions.getByRole('button', { name: /^选择 / });
     await expect(targets).toHaveCount(7);
     await expect(targets.first()).toBeInViewport({ ratio: 1 });
     for (const target of await targets.all()) expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await targets.evaluateAll((buttons) => buttons.map((button) =>
+      button.closest('[data-risk-seat]')?.querySelector('.seat-number')?.textContent))).toEqual(['2', '3', '4', '5', '6', '7', '8']);
     await expect(targets.last()).toHaveAccessibleName(/AI 7.*8 号位/);
     const timer = table.getByRole('progressbar', { name: '行动剩余秒数' });
     await expect(timer).toBeInViewport({ ratio: 1 });
@@ -444,9 +446,9 @@ test('keeps the legacy eight players and every hand card accessible with public 
       expect(bounds.width / bounds.height).toBeCloseTo(2 / 3, 1);
     }
     expect(await hand.evaluate((row) => [row.scrollWidth - row.clientWidth, row.scrollHeight - row.clientHeight])).toEqual([0, 0]);
-    await cards.last().scrollIntoViewIfNeeded();
+    await cards.last().evaluate((card) => card.scrollIntoView({ block: 'center' }));
     await expect(cards.last()).toBeInViewport({ ratio: 1 });
-    await players.last().scrollIntoViewIfNeeded();
+    await players.last().evaluate((player) => player.scrollIntoView({ block: 'center' }));
     await expect(players.last()).toBeInViewport({ ratio: 1 });
     const documentWidth = () => page.evaluate(() => document.documentElement.scrollWidth);
     expect(await documentWidth()).toBe(viewport.width);

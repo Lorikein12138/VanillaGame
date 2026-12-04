@@ -265,11 +265,20 @@ test('two sessions match, prepare, lock seats and exit on administrator disable'
     await expect(guest.getByRole('button', { name: '退出游戏' })).toBeVisible();
 
     await admin.getByRole('button', { name: '停用', exact: true }).click();
+    const confirmation = admin.getByRole('dialog', { name: '停用游戏模块' });
+    await expect(confirmation.getByRole('button', { name: '取消' })).toBeFocused();
+    await expect(confirmation).toHaveAccessibleDescription(/房间验收模块.*关闭.*在用房间/);
+    await confirmation.getByRole('button', { name: '取消' }).click();
+    await expect(confirmation).toBeHidden();
+    await expect(admin.getByText('已启用', { exact: true })).toBeVisible();
+    await admin.getByRole('button', { name: '停用', exact: true }).click();
+    await confirmation.getByRole('button', { name: '确认停用' }).click();
     for (const member of [page, guest]) {
       const dialog = member.getByRole('dialog', { name: '游戏已停用' });
       await expect(dialog).toBeVisible();
-      await expect(dialog.locator('.notice-layer:popover-open')).toBeVisible();
-      await expect(dialog.getByRole('alert')).toContainText('已停用');
+      const explanation = '管理员已停用此游戏，房间现已关闭访问。';
+      await expect(dialog.getByText(explanation, { exact: true })).toBeVisible();
+      await expect(dialog).toHaveAccessibleDescription(explanation);
       const back = dialog.getByRole('link', { name: '返回主页' });
       await expect(back).toBeFocused();
       await expectWithinViewport(member);
@@ -705,6 +714,7 @@ test('restores a room stream after a failed handshake and stops on disable', asy
     expect(connections).toEqual([connections[0], connections[0]]);
 
     await admin.getByRole('button', { name: '停用', exact: true }).click();
+    await admin.getByRole('dialog', { name: '停用游戏模块' }).getByRole('button', { name: '确认停用' }).click();
     await expect(page.getByRole('dialog', { name: '游戏已停用' })).toBeVisible();
     expect(await page.evaluate(() => Reflect.get(window, 'lastRoomStream').readyState === EventSource.CLOSED)).toBe(true);
     await page.clock.fastForward(10_000);

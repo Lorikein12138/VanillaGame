@@ -41,7 +41,8 @@ test('game directory, task navigation and independent guest pages without docume
     await expect(artwork).toBeVisible();
     await expect(artwork).toHaveText('游戏');
     expect(Math.round((await artwork.boundingBox())!.height)).toBeLessThanOrEqual(146);
-    expect(Number.parseFloat(await homeHeading.evaluate((element) => getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(36);
+    expect(Number.parseFloat(await homeHeading.evaluate((element) => getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(isMobile ? 32 : 48);
+    await expect(cover).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('heading', { name: '公开房间' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: '以游客身份进入' })).toHaveCount(0);
     expect(roomListRequests).toEqual([]);
@@ -231,6 +232,24 @@ test('a late room creation does not redirect a newer visit to the same page', as
   }
 });
 
+test('a missing browser page keeps the site layout and the HTTP 404 status', async ({ page }) => {
+  const fixture = await startRoomFixture(true);
+  try {
+    const url = fixture.origin + '/missing-browser-page';
+    expect((await page.goto(url))?.status()).toBe(404);
+    await expect(page.getByRole('heading', { name: '未找到页面' })).toBeVisible();
+    await expect(page.getByRole('link', { name: '返回主页' })).toBeVisible();
+    for (const path of ['/api/missing-browser-page', '/assets/missing-browser-page.js']) {
+      const response = await page.request.get(fixture.origin + path, { headers: { accept: 'text/html' } });
+      expect(response.status()).toBe(404);
+      expect(await response.json()).toMatchObject({ code: 'NOT_FOUND' });
+    }
+  } finally {
+    await page.context().close();
+    await fixture.close();
+  }
+});
+
 test('a failed page chunk keeps the sidebar usable and supports reload', async ({ page }) => {
   const fixture = await startRoomFixture(true);
   try {
@@ -269,14 +288,18 @@ test('auth pages share the theme and display live form errors', async ({ page })
   const password = page.getByLabel('密码', { exact: true });
   await password.fill('Incorrect-password');
   await password.press('Enter');
-  await expect(page.getByRole('alert')).toHaveText('邮箱或密码不正确。');
+  await expect(page.locator('.auth-panel form').getByRole('alert')).toHaveText('邮箱或密码不正确。');
+  await expect(page.locator('.app-notice')).toHaveCount(0);
   await expectWithinViewport(page);
   await page.getByRole('link', { name: '注册账号' }).click();
   await expect(page.getByRole('heading', { name: '注册账号' })).toBeVisible();
   await expect(page.getByText('至少 12 个字符。')).toBeVisible();
   await expectWithinViewport(page);
   await page.goto('/verify');
-  await expect(page.getByRole('alert')).toHaveText('链接缺少验证凭证，请重新申请。');
+  const verification = page.getByRole('region', { name: '验证邮箱' });
+  await expect(verification.getByRole('alert')).toHaveText('链接缺少验证凭证，请重新申请。');
+  await expect(verification.getByRole('link', { name: '返回登录' })).toBeVisible();
+  await expect(page.getByText('输入注册时设置的密码，完成邮箱验证。')).toHaveCount(0);
   await page.goto('/?view=reset#token=fixture');
   await expect(page.getByLabel('新密码')).toBeVisible();
   await expect(page).toHaveURL(/\/reset#token=fixture$/);

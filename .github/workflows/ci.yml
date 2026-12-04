@@ -11,44 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  repository:
-    name: repository
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: 检查提交差异中的空白和冲突标记
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-          PUSH_AFTER_SHA: ${{ github.event.after }}
-        run: |
-          if [[ "$EVENT_NAME" == pull_request ]]; then
-            git diff --check "$PR_BASE_SHA...$PR_HEAD_SHA"
-          else
-            before="$PUSH_BEFORE_SHA"
-            if [[ "$before" =~ ^0+$ ]]; then
-              before="$(git hash-object -w -t tree --stdin </dev/null)"
-            fi
-            git diff --check "$before" "$PUSH_AFTER_SHA"
-          fi
-
-      - name: 检查本地协作文件未被跟踪
-        run: |
-          tracked_files="$(git ls-files -- AGENTS.md .workflow/)"
-          if [[ -n "$tracked_files" ]]; then
-            printf '本地协作文件已被 Git 跟踪\n%s\n' "$tracked_files"
-            exit 1
-          fi
-
   static-checks:
-    name: static-checks
+    name: Static Checks
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -60,7 +24,7 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: 检查代码、类型与构建产物
+      - name: Check Lint, Types, and Build
         run: |
           npm ci
           npm run lint
@@ -68,7 +32,7 @@ jobs:
           npm run build
 
   unit-tests:
-    name: unit-tests
+    name: Unit Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -80,11 +44,11 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: 运行单元测试
+      - name: Run Unit Tests
         run: npm test
 
   integration-tests:
-    name: integration-tests
+    name: PostgreSQL Integration Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -111,11 +75,11 @@ jobs:
           cache: npm
       - run: npm ci
 
-      - name: 运行 PostgreSQL 集成测试
+      - name: Run PostgreSQL Integration Tests
         run: npm run test:integration
 
   browser-tests:
-    name: browser-tests
+    name: Browser Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -149,7 +113,7 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
 
-      - name: 验证桌面和移动浏览器操作
+      - name: Test Desktop and Mobile Browser Flows
         env:
           NODE_ENV: production
           BROWSER_BASE_URL: ${{ env.PUBLIC_URL }}
@@ -180,7 +144,7 @@ jobs:
           npm run test:browser
 
   docker-smoke:
-    name: docker-smoke
+    name: Docker Smoke Test
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -195,12 +159,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 启动隔离的 Docker Compose 服务
+      - name: Start Isolated Docker Compose Services
         run: |
           docker compose config --quiet
           docker compose up -d --build --wait --wait-timeout 60
 
-      - name: 检查平台深链、单人 AI 开局与重启恢复
+      - name: Check Deep Links, Solo AI Play, and Restart Recovery
         env:
           COOKIE_JAR: ${{ runner.temp }}/vanillagame-smoke
         run: |
@@ -249,6 +213,6 @@ jobs:
           request "$admin" /admin/session | jq -e --arg email "$ADMIN_EMAIL" '.admin.email == $email' > /dev/null
           request "$host" "/rooms/$id" | jq -e --arg match "$match" '.match.id == $match' > /dev/null
 
-      - name: 清理 CI 服务
+      - name: Clean Up CI Services
         if: always()
         run: docker compose down --volumes --rmi local

@@ -61,17 +61,17 @@ npm run build
 
 ## 持续集成
 
-目标为 `master` 和 `feat/**` 的 Pull Request 按以下独立作业运行检查。合并到 `master` 需要通过全部作业。
+目标为 `master` 和 `feat/**` 的 Pull Request 运行七项独立检查；推送到 `master` 时运行六项（PR Conventions 仅由 PR 事件触发）。合并到 `master` 需要通过全部必需检查。
 
-| 作业 | 验证内容 |
+| 检查 | 触发与验证内容 |
 | --- | --- |
-| `repository` | Git 差异、合并冲突标记和本地协作文件 |
-| `pr-conventions` | 分支名、PR 标题和逐条提交格式 |
-| `static-checks` | Lint、TypeScript 类型检查和应用构建 |
-| `unit-tests` | 单元测试 |
-| `integration-tests` | 独立 PostgreSQL 上的 API、状态与并发集成测试 |
-| `browser-tests` | 独立 PostgreSQL 与实际应用上的桌面和移动端交互 |
-| `docker-smoke` | Compose 构建和健康检查、平台深链、单人 AI 开局、重启后恢复会话与对局 |
+| `Repository Policy / Repository Checks` | PR 与 `master` push：Git 差异、合并冲突标记和本地协作文件 |
+| `Repository Policy / PR Conventions` | PR：分支名、PR 标题和逐条提交格式 |
+| `CI / Static Checks` | PR 与 `master` push：Lint、TypeScript 类型检查和应用构建 |
+| `CI / Unit Tests` | PR 与 `master` push：单元测试 |
+| `CI / PostgreSQL Integration Tests` | PR 与 `master` push：独立 PostgreSQL 上的 API、状态与并发集成测试 |
+| `CI / Browser Tests` | PR 与 `master` push：独立 PostgreSQL 与实际应用上的桌面和移动端交互 |
+| `CI / Docker Smoke Test` | PR 与 `master` push：Compose 构建和健康检查、平台深链、单人 AI 开局、重启后恢复会话与对局 |
 
 分支使用 `类型/小写描述`，PR 和提交标题使用 `类型(范围): 中文描述`，提交只写标题。新增可构建、可运行或可部署的功能时，在同一个 PR 更新对应 CI 检查。
 

@@ -1,4 +1,4 @@
-name: PR 规范检查
+name: Repository Policy
 
 # 标题和目标分支变更后重新检查整个 PR。
 on:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   pr-conventions:
-    name: pr-conventions
+    name: PR Conventions
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,7 +23,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: 检查分支名、PR 标题与 commit
+      - name: Check Branch, PR Title, and Commits
         env:
           BRANCH: ${{ github.head_ref }}
           PR_TITLE: ${{ github.event.pull_request.title }}
@@ -45,14 +45,14 @@ jobs:
           def check_title(label, title):
               match = TITLE_RE.fullmatch(title)
               if not match:
-                  errors.append(f"{label}不符合「类型(范围): 中文描述」：{title}")
+                  errors.append(f"{label} must use 'type(scope): Chinese description': {title}")
               elif not HAN_RE.search(match.group(2)):
-                  errors.append(f"{label}的描述里没有中文：{title}")
+                  errors.append(f"{label} must include Chinese text in its description: {title}")
 
           branch = os.environ["BRANCH"]
           if not BRANCH_RE.fullmatch(branch):
-              errors.append(f"分支名不符合「类型/小写描述」：{branch}")
-          check_title("PR 标题", os.environ["PR_TITLE"])
+              errors.append(f"Branch name must use 'type/lowercase-description': {branch}")
+          check_title("PR title", os.environ["PR_TITLE"])
 
           log = subprocess.run(
               ["git", "log", "-z", "--format=%h%x00%s%x00%b",
@@ -61,13 +61,13 @@ jobs:
           ).stdout
           fields = iter(log.split("\x00")[:-1])
           for sha, subject, body in zip(fields, fields, fields, strict=True):
-              check_title(f"commit {sha} 的标题", subject)
+              check_title(f"Commit {sha} subject", subject)
               if body.strip():
-                  errors.append(f"commit {sha} 只能写标题，不能有正文")
+                  errors.append(f"Commit {sha} must not have a body")
 
           for error in errors:
               escaped = error.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
               print(f"::error::{escaped}")
           if errors:
               sys.exit(1)
-          print("分支名、PR 标题和所有 commit 均符合规范")
+          print("Branch name, PR title, and all commits follow the conventions.")

@@ -1,0 +1,48 @@
+name: Repository Policy
+
+on:
+  pull_request:
+    branches: [master, 'feat/**']
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  repository:
+    name: Repository Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check Diff for Whitespace and Conflict Markers
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_AFTER_SHA: ${{ github.event.after }}
+        run: |
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            git diff --check "$PR_BASE_SHA...$PR_HEAD_SHA"
+          else
+            before="$PUSH_BEFORE_SHA"
+            if [[ "$before" =~ ^0+$ ]]; then
+              before="$(git hash-object -w -t tree --stdin </dev/null)"
+            fi
+            git diff --check "$before" "$PUSH_AFTER_SHA"
+          fi
+
+      - name: Check for Tracked Local Workflow Files
+        run: |
+          tracked_files="$(git ls-files -- AGENTS.md .workflow/)"
+          if [[ -n "$tracked_files" ]]; then
+            printf 'Local workflow files are tracked by Git.\n%s\n' "$tracked_files"
+            exit 1
+          fi

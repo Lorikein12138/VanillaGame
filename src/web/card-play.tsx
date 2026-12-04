@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { HandCard, JsonValue, MatchAction } from '../shared/platform.ts';
@@ -42,6 +42,12 @@ interface CardGesture extends Pick {
 const defaultTargets = [{ id: 'default', label: '出牌区' }] as const;
 const dragThreshold = 8;
 
+function CardLabel({ label }: { label: string }) {
+  return <span>{label.split(' · ').map((part, index, parts) => <Fragment key={index}>
+    {index > 0 && ' '}<span className="card-label-part">{part}{index < parts.length - 1 && ' ·'}</span>
+  </Fragment>)}</span>;
+}
+
 export function CardActions({ hand, actions, busy, submit }: Omit<CardPlayProps, 'revision'>) {
   const ids = new Set(hand.flatMap(({ actionId, targetActions }) => [actionId, ...(targetActions ?? []).map((target) => target.actionId)]));
   const remaining = actions.filter(({ id }) => !ids.has(id));
@@ -56,9 +62,25 @@ export function CardPlay({ hand, actions, revision, busy, targets = defaultTarge
   const targetElements = useRef(new Map<string, HTMLDivElement>());
   const gesture = useRef<CardGesture>(null);
   const firstChoice = useRef<HTMLButtonElement>(null);
+  const handRegion = useRef<HTMLDivElement>(null);
+  const scrollHint = useId();
+  const [handOverflows, setHandOverflows] = useState(false);
   const [pick, setPick] = useState<Pick>();
   const [preview, setPreview] = useState<{ cardId: string; x: number; y: number; targetId?: string }>();
   const [gestureNotice, setGestureNotice] = useState('');
+
+  useLayoutEffect(() => {
+    const region = handRegion.current;
+    if (!region) return;
+    function measure() {
+      if (region) setHandOverflows(region.scrollWidth > region.clientWidth);
+    }
+    measure();
+    const resize = new ResizeObserver(measure);
+    resize.observe(region);
+    return () => resize.disconnect();
+  }, [hand.length]);
+
   const choices = useMemo(() => {
     const actionsById = new Map(actions.map((action) => [action.id, action]));
     const targetsById = new Map(targets.filter(({ blocked }) => !blocked).map((target) => [target.id, target]));
@@ -183,7 +205,7 @@ export function CardPlay({ hand, actions, revision, busy, targets = defaultTarge
   const playable = !busy && [...choices.values()].some((items) => items.length > 0);
   const dragged = preview && hand.find(({ id }) => id === preview.cardId);
   const selected = pick && hand.find(({ id }) => id === pick.cardId);
-  const face = renderCard ?? ((card: HandCard) => card.label);
+  const face = renderCard ?? ((card: HandCard) => <CardLabel label={card.label} />);
   return <div className="card-play">
     <span className="loading-text" role="status">{gestureNotice}</span>
     <div className="card-targets">
@@ -200,22 +222,29 @@ export function CardPlay({ hand, actions, revision, busy, targets = defaultTarge
         </div>;
       })}
     </div>
-    <div className="card-hand" role="group" aria-label="手牌">
-      {hand.length === 0 && <p className="field-help">手牌已空</p>}
-      {hand.map((card) => choices.get(card.id)?.length
-        ? <button key={card.id} type="button" className="card-face card-control" disabled={busy} aria-label={card.label}
-            aria-pressed={(choices.get(card.id)?.length ?? 0) > 1 ? pick?.cardId === card.id : undefined}
-            onPointerDown={(event) => start(event, card.id)} onPointerMove={move}
-            onPointerUp={finish} onPointerCancel={cancelPointer} onLostPointerCapture={cancelPointer}
-            onMouseDown={(event) => {
-              // Touch can emit a compatibility mousedown after pointerup has opened the chooser.
-              if (pick?.cardId === card.id) event.preventDefault();
-            }}
-            onClick={(event) => {
-              // Pointer gestures finish on pointerup. Keyboard and assistive clicks have no click count.
-              if (event.detail === 0 && !gesture.current) activate(card.id, event.currentTarget);
-            }}>{face(card)}</button>
-        : <span key={card.id} className="card-face">{face(card)}</span>)}
+    <div className="card-hand-section">
+      <div className="card-hand-heading">
+        <h3 id={`${scrollHint}-heading`}>手牌</h3>
+        {handOverflows && <p className="field-help" id={scrollHint}>左右滑动查看更多手牌</p>}
+      </div>
+      <div className="card-hand" ref={handRegion} role="region" aria-labelledby={`${scrollHint}-heading`}
+        aria-describedby={handOverflows ? scrollHint : undefined} tabIndex={handOverflows ? 0 : undefined}>
+        {hand.length === 0 && <p className="field-help">手牌已空</p>}
+        {hand.map((card) => choices.get(card.id)?.length
+          ? <button key={card.id} type="button" className="card-face card-control" disabled={busy} aria-label={card.label}
+              aria-pressed={(choices.get(card.id)?.length ?? 0) > 1 ? pick?.cardId === card.id : undefined}
+              onPointerDown={(event) => start(event, card.id)} onPointerMove={move}
+              onPointerUp={finish} onPointerCancel={cancelPointer} onLostPointerCapture={cancelPointer}
+              onMouseDown={(event) => {
+                // Touch can emit a compatibility mousedown after pointerup has opened the chooser.
+                if (pick?.cardId === card.id) event.preventDefault();
+              }}
+              onClick={(event) => {
+                // Pointer gestures finish on pointerup. Keyboard and assistive clicks have no click count.
+                if (event.detail === 0 && !gesture.current) activate(card.id, event.currentTarget);
+              }}>{face(card)}</button>
+          : <span key={card.id} className="card-face">{face(card)}</span>)}
+      </div>
     </div>
     {selected && <div className="card-choices" role="group" aria-label={`为${selected.label}选择路线`}>
       {choices.get(selected.id)?.map(({ target, action }, index) => <button key={target.id} type="button" className="soft-button"

@@ -123,7 +123,7 @@ function Lobby({ game, player, onPlayer, legacyInvite }: {
       }}>快速匹配</LoadingButton>
   </div>;
 
-  return <Page title={`${game.name} 游戏大厅`} documentTitle={`${game.name} - 游戏大厅`} intro="从公开房间加入，或创建房间邀请朋友。" backHref="/" backLabel="游戏目录">
+  return <Page className="lobby-page" title={`${game.name} 游戏大厅`} documentTitle={`${game.name} - 游戏大厅`} intro="从公开房间加入，或创建房间邀请朋友。" backHref="/" backLabel="游戏目录">
     <div className="lobby">
     <section className="lobby-access" aria-label="进入游戏">
       <div className="lobby-tools">
@@ -135,7 +135,7 @@ function Lobby({ game, player, onPlayer, legacyInvite }: {
         </div>
         <div className="lobby-meta">
           <p>支持 {game.minPlayers}–{game.maxPlayers} 人</p>
-          <RulesDialog game={game} disabled={joining} />
+          <RulesDialog game={game} disabled={joining} buttonClassName="text-button" />
         </div>
       </div>
     </section>
@@ -155,9 +155,12 @@ function Lobby({ game, player, onPlayer, legacyInvite }: {
       {!publicRooms.loading && rooms?.length === 0 && <p className="lobby-list-state">当前没有等待加入的公开房间。</p>}
       {!!rooms?.length && <ul className="game-list lobby-rooms">
         {rooms.map((room) => <li key={room.id}>
-          <button className="text-button lobby-room-name" type="button" disabled={!player || joining} onClick={() => joinPublicRoom(room.id)}>
-            <strong>{room.name}</strong>
-          </button><span>{room.occupied} / {room.capacity} 人</span>
+          <div className="lobby-room-info">
+            <button className="text-button lobby-room-name" type="button" disabled={!player || joining} onClick={() => joinPublicRoom(room.id)}>
+              <strong>{room.name}</strong>
+            </button>
+            <span>{room.occupied} / {room.capacity} 人</span>
+          </div>
           <button className="soft-button" type="button" disabled={!player || joining} onClick={() => joinPublicRoom(room.id)}>加入</button>
         </li>)}
       </ul>}
@@ -183,5 +186,7 @@ export function GameLobby({ gameId, ...props }: Omit<Parameters<typeof Lobby>[0]
   }, [game]);
   if (game) return <Lobby key={game.id} game={game} {...props} />;
   if (!games.data && !games.error) return <LoadingIndicator className="route-status" message="正在加载游戏…" />;
-  return <Page title="游戏大厅"><Feedback error={games.error || '此游戏目前未开放。'} /></Page>;
+  return <Page title="游戏大厅"><section className="form-panel">
+    <p className="inline-error" role="alert">{games.error || '此游戏目前未开放。'}</p>
+  </section></Page>;
 }

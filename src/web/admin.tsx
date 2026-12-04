@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { limits } from '../shared/platform.ts';
 import type { AdminAccount, AdminSession, ManagedGame, PlatformSettings, SmtpSettings } from '../shared/platform.ts';
@@ -194,10 +194,29 @@ function MailForm({ settings, recipient, request }: { settings: PlatformSettings
 function GameSettings({ request }: { request: typeof api }) {
   const catalog = useQuery<{ games: ManagedGame[] }>('/admin/games', request);
   const [updated, setUpdated] = useState<ManagedGame[]>();
-  const task = useTask();
+  const [selected, setSelected] = useState<ManagedGame>();
+  const confirmation = useRef<HTMLDialogElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const enableTask = useTask();
+  const disableTask = useTask();
   const games = updated ?? catalog.data?.games;
+  const busy = enableTask.busy || disableTask.busy;
+
+  useLayoutEffect(() => {
+    if (!selected) return;
+    confirmation.current?.showModal();
+    cancel.current?.focus();
+  }, [selected]);
+
+  async function setEnabled(game: ManagedGame, enabled: boolean) {
+    const result = await request<{ games: ManagedGame[] }>(`/admin/games/${game.id}`, 'PATCH', { enabled });
+    setUpdated(result.games);
+    return '游戏状态已保存。';
+  }
+
   return <div className="panel console-panel console-games phase-enter">
-    <Feedback error={catalog.error || task.error} notice={task.notice} />
+    <Feedback error={catalog.error || enableTask.error} notice={enableTask.notice} />
+    <Feedback notice={disableTask.notice} />
     {!games && !catalog.error && <LoadingIndicator message="正在读取游戏模块…" />}
     {catalog.error && <button className="soft-button" type="button" onClick={catalog.reload}>重试读取游戏模块</button>}
     {games?.length === 0 && <p className="description">当前没有安装游戏模块。</p>}
@@ -208,14 +227,31 @@ function GameSettings({ request }: { request: typeof api }) {
         <strong>{game.name}</strong>
         <p className="console-game-versions"><span className="console-game-label">版本 </span>{games.filter((item) => item.id === game.id).map((item) => item.version).join('、')}</p>
         <p><span className="console-game-label">状态 </span><span className="console-game-state" data-enabled={game.enabled}>{game.enabled ? '已启用' : '已停用'}</span></p>
-        <button className={game.enabled ? 'soft-button' : 'primary'} type="button" disabled={task.busy} onClick={() => void task.run(async () => {
-          const result = await request<{ games: ManagedGame[] }>(`/admin/games/${game.id}`, 'PATCH', { enabled: !game.enabled });
-          setUpdated(result.games);
-          return '游戏状态已保存。';
-        })}>{game.enabled ? '停用' : '启用'}</button>
+        {game.enabled ? <button className="soft-button" type="button" disabled={busy} aria-haspopup="dialog" onClick={() => {
+          disableTask.clear();
+          setSelected(game);
+        }}>停用</button> : <button className="primary" type="button" disabled={busy}
+          onClick={() => void enableTask.run(() => setEnabled(game, true))}>启用</button>}
       </li>)}
       </ul>
     </>}
+    <dialog className="console-game-confirmation" ref={confirmation} aria-labelledby="game-disable-title" aria-describedby="game-disable-description"
+      onClose={() => setSelected(undefined)} onCancel={(event) => { if (disableTask.busy) event.preventDefault(); }}>
+      <header><h2 id="game-disable-title">停用游戏模块</h2></header>
+      <p id="game-disable-description">停用「{selected?.name}」会关闭该模块的在用房间。</p>
+      {disableTask.error && <p className="console-game-error" role="alert">
+        {typeof disableTask.error === 'string' ? disableTask.error : disableTask.error.text}
+      </p>}
+      <footer className="room-actions">
+        <button className="soft-button" type="button" ref={cancel} disabled={disableTask.busy} onClick={() => confirmation.current?.close()}>取消</button>
+        <LoadingButton className="primary" type="button" pending={disableTask.busy} progress="正在停用游戏模块…" disabled={!selected || disableTask.busy}
+          onClick={() => selected && void disableTask.run(async () => {
+            const notice = await setEnabled(selected, false);
+            confirmation.current?.close();
+            return notice;
+          })}>确认停用</LoadingButton>
+      </footer>
+    </dialog>
   </div>;
 }
 

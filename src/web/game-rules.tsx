@@ -17,11 +17,13 @@ function GameRules({ game }: { game: GameSummary }) {
   </dl>;
 }
 
-export function RulesDialog({ game, disabled = false }: { game: GameSummary; disabled?: boolean }) {
+export function RulesDialog({ game, disabled = false, buttonClassName = 'soft-button' }: {
+  game: GameSummary; disabled?: boolean; buttonClassName?: string;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   return <>
-    <button className="soft-button" type="button" disabled={disabled} aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>查看规则</button>
+    <button className={buttonClassName} type="button" disabled={disabled} aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>查看规则</button>
     <dialog className="rules-dialog" ref={dialog} aria-labelledby={title}>
       <header>
         <h2 id={title}>{game.name}规则</h2>

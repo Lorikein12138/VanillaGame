@@ -69,7 +69,17 @@ export async function createApp({
     return reply.code(500).send({ code: 'INTERNAL_ERROR', message: '服务暂时不可用，请稍后重试。' });
   });
 
-  app.setNotFoundHandler((_request, reply) => reply.code(404).send({ code: 'NOT_FOUND', message: '未找到此页面或接口。' }));
+  const index = config.production ? await readFile(new URL('index.html', webRoot), 'utf8') : undefined;
+  app.setNotFoundHandler((request, reply) => {
+    const pathname = request.url.split('?', 1)[0];
+    if (index !== undefined && request.method === 'GET' && !/^\/(?:api|assets)(?:\/|$)/i.test(pathname)) {
+      reply.header('vary', 'accept').header('cache-control', 'no-store');
+      if (request.headers.accept?.split(',').some((type) => type.trim().split(';', 1)[0] === 'text/html')) {
+        return reply.code(404).type('text/html; charset=utf-8').send(index);
+      }
+    }
+    return reply.code(404).send({ code: 'NOT_FOUND', message: '未找到此页面或接口。' });
+  });
   app.get('/api/health', async (_request, reply) => {
     const ready = await databaseReady(pool).catch(() => false);
     return reply.code(ready ? 200 : 503).send({ status: ready ? 'ok' : 'unavailable' });
@@ -84,8 +94,7 @@ export async function createApp({
   gameRoutes(app, catalog, adminAuth);
   roomRoutes(app, pool, auth, catalog);
 
-  if (config.production) {
-    const index = await readFile(new URL('index.html', webRoot), 'utf8');
+  if (index !== undefined) {
     await app.register(staticFiles, { root: fileURLToPath(new URL('assets/', webRoot)), prefix: '/assets/', immutable: true, maxAge: '1y' });
     app.get<{ Params: { gameId: string } }>('/:gameId/lobby/create', (request, reply) => {
       const { gameId } = request.params;

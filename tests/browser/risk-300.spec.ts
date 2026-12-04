@@ -157,6 +157,11 @@ test('a single visitor opens Risk 300, adds AI and draws an illustrated card', a
     await expect(seats.nth(3).getByText('空位', { exact: true })).toBeVisible();
     await add.click();
     await expect(page.getByRole('heading', { name: '再探一步 游戏大厅' })).toHaveCount(0);
+    const number = new URL(page.url()).pathname.split('/').at(-1);
+    const address = await page.request.get(`${fixture.origin}/api/room-directory/${riskGame.id}/${number}`);
+    expect(address.ok()).toBe(true);
+    const { roomId } = await address.json();
+    const room = await page.request.get(`${fixture.origin}/api/rooms/${roomId}`).then(response => response.json()) as RoomView;
     await page.getByRole('button', { name: '开始游戏' }).click();
     await expect(page).toHaveURL(/\/one-more-step\/game\/[A-Z0-9]{16}$/);
     await expect(page.getByRole('navigation', { name: '主要导航' })).toHaveCount(0);
@@ -169,12 +174,18 @@ test('a single visitor opens Risk 300, adds AI and draws an illustrated card', a
     const play = page.getByRole('region', { name: '对局', exact: true });
     await expect(page.getByRole('progressbar', { name: '行动剩余秒数' })).toBeVisible();
     await page.emulateMedia({ reducedMotion: 'reduce' });
+    // A target card keeps the reveal in place until the player selects a seat.
+    await fixture.pool.query(`UPDATE matches SET state = state || '{"current":0,"pending":null,"deck":[7,5,"freeze"]}'::jsonb,
+      decision_actor_id = $2, decision_opened_at = clock_timestamp(),
+      decision_deadline_at = clock_timestamp() + interval '30 seconds', bot_execute_at = NULL WHERE room_id = $1`,
+    [roomId, room.viewerId]);
+    await page.reload();
     await play.getByRole('button', { name: '抽一张' }).click();
     const revealed = play.getByRole('group', { name: '最近抽到的牌' }).getByRole('img');
     await expect(revealed).toBeVisible();
-    await expect(revealed).toHaveAccessibleName(/点|卡/);
+    await expect(revealed).toHaveAccessibleName('冰冻卡');
     const illustration = revealed.locator('img');
-    if (await illustration.count()) await expect.poll(() => illustration.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    await expect.poll(() => illustration.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
     await expect(page.locator('.risk-motion')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()?.width);
   } finally {
@@ -424,10 +435,12 @@ test('keeps the legacy eight players and every hand card accessible with public 
     await expect(scores.getByText('AI', { exact: true })).toHaveCount(0);
     await expect(players).toHaveCount(8);
     await expect(players.first().getByText('当前行动', { exact: true })).toBeVisible();
-    const targets = actions.getByRole('button');
+    const targets = actions.getByRole('button', { name: /^选择 / });
     await expect(targets).toHaveCount(7);
     await expect(targets.first()).toBeInViewport({ ratio: 1 });
     for (const target of await targets.all()) expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await targets.evaluateAll((buttons) => buttons.map((button) =>
+      button.closest('[data-risk-seat]')?.querySelector('.seat-number')?.textContent))).toEqual(['2', '3', '4', '5', '6', '7', '8']);
     await expect(targets.last()).toHaveAccessibleName(/AI 7.*8 号位/);
     const timer = table.getByRole('progressbar', { name: '行动剩余秒数' });
     await expect(timer).toBeInViewport({ ratio: 1 });
@@ -444,9 +457,9 @@ test('keeps the legacy eight players and every hand card accessible with public 
       expect(bounds.width / bounds.height).toBeCloseTo(2 / 3, 1);
     }
     expect(await hand.evaluate((row) => [row.scrollWidth - row.clientWidth, row.scrollHeight - row.clientHeight])).toEqual([0, 0]);
-    await cards.last().scrollIntoViewIfNeeded();
+    await cards.last().evaluate((card) => card.scrollIntoView({ block: 'center' }));
     await expect(cards.last()).toBeInViewport({ ratio: 1 });
-    await players.last().scrollIntoViewIfNeeded();
+    await players.last().evaluate((player) => player.scrollIntoView({ block: 'center' }));
     await expect(players.last()).toBeInViewport({ ratio: 1 });
     const documentWidth = () => page.evaluate(() => document.documentElement.scrollWidth);
     expect(await documentWidth()).toBe(viewport.width);

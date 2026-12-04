@@ -14,7 +14,7 @@ const authCopy = {
   register: { heading: '注册账号', intro: '验证邮箱后即可在其他设备上登录。', action: '发送验证邮件' },
   verify: { heading: '验证邮箱', intro: '输入注册时设置的密码，完成邮箱验证。', action: '验证并登录' },
   forgot: { heading: '找回密码', intro: '输入注册邮箱，接收重设密码的链接。', action: '发送重设链接' },
-  reset: { heading: '重设密码', intro: '设置新的密码后，其他设备需重新登录。', action: '保存新密码' },
+  reset: { heading: '重设密码', intro: '修改后，其他设备须重新登录。', action: '保存新密码' },
 };
 
 export function AuthPage({ view, player, onLogin, modal }: {
@@ -29,6 +29,7 @@ export function AuthPage({ view, player, onLogin, modal }: {
   const newPassword = view === 'register' || view === 'reset';
   const token = new URLSearchParams(location.hash.slice(1)).get('token');
   const missingToken = linkForm && !token;
+  const formError = typeof task.error === 'string' ? task.error : task.error.text;
   useEffect(() => {
     const element = dialog.current;
     if (!element) return;
@@ -74,13 +75,13 @@ export function AuthPage({ view, player, onLogin, modal }: {
     });
   }
 
-  if (player?.kind === 'account' && (view === 'login' || view === 'register')) return <Page title={copy.heading}>
+  if (player?.kind === 'account' && (view === 'login' || view === 'register')) return <Page className="auth-page" title={copy.heading}>
     <div className="panel form-panel"><p>当前已登录 {player.displayName}。</p><a href="/account">查看账户</a></div>
   </Page>;
 
   const form = <>
-    <Feedback error={missingToken ? '链接缺少验证凭证，请重新申请。' : task.error} notice={task.notice} />
-    {!missingToken && <form onSubmit={submit}>
+    <Feedback notice={task.notice} />
+    {missingToken ? <p className="auth-error" role="alert">链接缺少验证凭证，请重新申请。</p> : <form onSubmit={submit}>
       <fieldset disabled={task.busy}>
         {view === 'register' && <label className="field">昵称
           <input name="displayName" autoComplete="nickname" maxLength={limits.name} required defaultValue={player?.displayName} />
@@ -93,6 +94,7 @@ export function AuthPage({ view, player, onLogin, modal }: {
             minLength={newPassword ? limits.passwordMin : undefined} maxLength={limits.passwordMax} aria-describedby={newPassword ? 'password-hint' : undefined} required />
           {newPassword && <span className="field-help" id="password-hint">至少 {limits.passwordMin} 个字符。</span>}
         </label>}
+        {formError && <p className="auth-error" role="alert">{formError}</p>}
         <LoadingButton className="primary" type="submit" pending={task.busy} progress="正在处理账号请求…">{copy.action}</LoadingButton>
       </fieldset>
     </form>}
@@ -110,7 +112,7 @@ export function AuthPage({ view, player, onLogin, modal }: {
       onClick={closeModal}>取消</button></header>
     {form}
   </dialog>;
-  return <Page title={copy.heading} intro={copy.intro}>
+  return <Page title={copy.heading} intro={missingToken ? undefined : copy.intro} className={view === 'reset' ? 'auth-page reset-page' : 'auth-page'}>
     <section className="form-panel auth-panel" data-auth-view={view} aria-label={copy.heading}>{form}</section>
   </Page>;
 }

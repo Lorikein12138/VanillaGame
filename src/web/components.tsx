@@ -36,18 +36,19 @@ export function LoadingButton({ pending, progress, children, className, ...props
 }) {
   return <>
     <button {...props} className={`${className ?? ''} loading-button`}>
-      {children}<LoadingGlyph active={pending} />
+      <span className="loading-button-label">{children}</span>
+      <LoadingGlyph active={pending} />
     </button>
     <span className="loading-text" aria-live="polite" aria-atomic="true">{pending ? progress : ''}</span>
   </>;
 }
 
-export function Page({ title, intro, children, backHref = '/', backLabel = '主页', workbench, titleAction, documentTitle }: {
+export function Page({ title, intro, children, backHref = '/', backLabel = '主页', workbench, titleAction, documentTitle, className }: {
   title: string; intro?: string; children: ReactNode; backHref?: string; backLabel?: string;
-  workbench?: boolean; titleAction?: ReactNode; documentTitle?: string;
+  workbench?: boolean; titleAction?: ReactNode; documentTitle?: string; className?: string;
 }) {
   useEffect(() => { document.title = `${documentTitle ?? title} · VanillaGame`; }, [documentTitle, title]);
-  return <div className={workbench ? 'page workbench-page' : 'page'}>
+  return <div className={['page', workbench && 'workbench-page', className].filter(Boolean).join(' ')}>
     {!workbench && <a className="back-link" href={backHref}>返回{backLabel}</a>}
     <header className="page-heading">
       <h1 tabIndex={-1}>{title}</h1>

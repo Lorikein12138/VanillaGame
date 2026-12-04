@@ -3,7 +3,6 @@ import type { FormEvent } from 'react';
 import { limits, validRoomName } from '../shared/platform.ts';
 import type { GameSummary, RoomView, RoomVisibility } from '../shared/platform.ts';
 import { field } from './api.ts';
-import { Dropdown } from './components.tsx';
 
 const visibilityOptions = [
   { value: 'public', label: '公开' },
@@ -22,6 +21,7 @@ export function RoomSettings({ game, room, defaultName, busy, onSave }: {
   const [nameTouched, setNameTouched] = useState(false);
   const [composing, setComposing] = useState(false);
   const nameHelp = useId();
+  const visibilityHelp = useId();
   const invalidName = !validRoomName(name);
   const showNameError = invalidName && !composing && (nameTouched || name.trim().length > 0);
   const minCapacity = Math.max(game.minPlayers, ...(room?.members.map(({ seat }) => seat) ?? []));
@@ -48,7 +48,14 @@ export function RoomSettings({ game, room, defaultName, busy, onSave }: {
         {showNameError ? `请输入 1–${limits.roomName} 个字符。` : `最多 ${limits.roomName} 个字符，汉字按一个计。`}
       </p>
       <div className="field-row">
-        <Dropdown label="可见范围" value={visibility} options={visibilityOptions} onChange={setVisibility} />
+        <fieldset className="field room-visibility" aria-describedby={visibilityHelp}>
+          <legend>可见范围</legend>
+          <div>{visibilityOptions.map(({ value, label }) => <label key={value}>
+            <input type="radio" name="visibility" value={value} checked={visibility === value} onChange={() => setVisibility(value)} />
+            <span>{label}</span>
+          </label>)}</div>
+          <p className="field-help" id={visibilityHelp}>{visibility === 'public' ? '其他玩家可从大厅加入。' : '其他玩家凭邀请码加入。'}</p>
+        </fieldset>
         <label className="field">座位数
           <input type="number" name="capacity" inputMode="numeric" min={minCapacity}
             max={game.maxPlayers} required defaultValue={room?.capacity ?? game.maxPlayers} />

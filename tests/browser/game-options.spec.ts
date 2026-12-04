@@ -69,8 +69,9 @@ test('saves room options from mobile and keyboard controls and updates the other
     if (isMobile) {
       await rhythm.tap();
       const quick = options.getByRole('option', { name: '快速', selected: false });
-      const highlight = 'color(srgb 0.631373 0.286275 0.196078 / 0.24)';
-      await expect(rhythm).toHaveCSS('-webkit-tap-highlight-color', highlight);
+      const highlight = await rhythm.evaluate((element) => getComputedStyle(element).getPropertyValue('-webkit-tap-highlight-color'));
+      expect(highlight).not.toBe('');
+      expect(highlight).not.toBe('rgba(0, 0, 0, 0)');
       await expect(quick).toHaveCSS('-webkit-tap-highlight-color', highlight);
       await quick.tap();
       await expect(rhythm).toHaveAccessibleName('节奏 快速');

@@ -1,4 +1,5 @@
-export const riskGame = { id: 'risk-300', name: '再探一步', version: '1', default: true, minPlayers: 2, maxPlayers: 8 } as const;
+export const riskGame = { id: 'risk-300', name: '再探一步', version: '2', default: true, minPlayers: 2, maxPlayers: 4 } as const;
+export const legacyRiskGame = { ...riskGame, version: '1', default: false, maxPlayers: 8 } as const;
 export const riskGameSlug = 'one-more-step';
 export const riskSpecials = { bomb: '炸弹', freeze: '冰冻', settle: '结算', shield: '保护' } as const;
 export type RiskSpecial = keyof typeof riskSpecials;
@@ -11,6 +12,7 @@ export interface RiskSeat {
   numbers: number[];
   shield: boolean;
   frozen: boolean;
+  opened?: boolean;
   score: number;
   roundPoints: number;
   potential: number;
@@ -23,6 +25,8 @@ export interface RiskTable {
   opening: boolean;
   remaining: number;
   actorId: string;
+  roundStarterId?: string;
+  revealed?: number[];
   winnerId: string | null;
   pending: Exclude<RiskSpecial, 'shield'> | null;
   lastCard: RiskCard | null;

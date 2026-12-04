@@ -56,7 +56,7 @@ function MyRoomsPanel({ viewerId }: { viewerId: string }) {
         {data.rooms.map((room) => <li key={room.roomId}>
           <div className="match-row-name">
             <strong>{room.roomName}</strong>
-            <p className="description">{room.gameName} · 版本 {room.gameVersion} · {room.status === 'waiting' ? '等候开局' : room.status === 'finished' ? '待查看结算' : '对局进行中'}</p>
+            <p className="match-row-meta"><span>{room.gameName}</span><span>版本 {room.gameVersion}</span><span>{room.status === 'waiting' ? '等候开局' : room.status === 'finished' ? '待查看结算' : '对局进行中'}</span></p>
           </div>
           {room.availability === 'available' ? <a className="soft-button" href={roomUrl(room.gameId, room.roomNumber, room.status !== 'waiting')}>
             {room.status === 'waiting' ? '打开房间' : room.status === 'finished' ? '查看结算' : '返回对局'}

@@ -42,15 +42,15 @@ export function LoadingButton({ pending, progress, children, className, ...props
   </>;
 }
 
-export function Page({ title, intro, children, backHref = '/', backLabel = '主页', workbench, titleAction }: {
+export function Page({ title, intro, children, backHref = '/', backLabel = '主页', workbench, titleAction, documentTitle }: {
   title: string; intro?: string; children: ReactNode; backHref?: string; backLabel?: string;
-  workbench?: boolean; titleAction?: ReactNode;
+  workbench?: boolean; titleAction?: ReactNode; documentTitle?: string;
 }) {
-  useEffect(() => { document.title = `${title} · VanillaGame`; }, [title]);
+  useEffect(() => { document.title = `${documentTitle ?? title} · VanillaGame`; }, [documentTitle, title]);
   return <div className={workbench ? 'page workbench-page' : 'page'}>
-    {!workbench && <a className="back-link" href={backHref}>← 返回{backLabel}</a>}
+    {!workbench && <a className="back-link" href={backHref}>返回{backLabel}</a>}
     <header className="page-heading">
-      <h1>{title}</h1>
+      <h1 tabIndex={-1}>{title}</h1>
       {titleAction}
       {intro && <p>{intro}</p>}
     </header>

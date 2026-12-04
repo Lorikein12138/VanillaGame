@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { limits } from '../shared/platform.ts';
 import type { Player, Session } from '../shared/platform.ts';
@@ -10,6 +11,7 @@ export function AccountPage({ player, onPlayer }: { player: Player; onPlayer: (p
   const task = useTask();
   const logout = useTask();
   const isAccount = player.kind === 'account';
+  const [resultsPublic, setResultsPublic] = useState(player.resultsPublic);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -24,7 +26,7 @@ export function AccountPage({ player, onPlayer }: { player: Player; onPlayer: (p
     });
   }
 
-  return <Page title="我的账户" workbench>
+  return <Page title="我的账户" intro="管理昵称、战绩可见性和当前登录状态。" workbench>
     <div className="account-layout">
       <div className="account-identity">
         <div>
@@ -36,13 +38,20 @@ export function AccountPage({ player, onPlayer }: { player: Player; onPlayer: (p
           <a className="soft-button" href="/register">注册账号</a>
         </div>}
       </div>
-      <section aria-labelledby="profile-heading">
+      <section className="account-profile" aria-labelledby="profile-heading">
         <h2 id="profile-heading">个人资料</h2>
         <Feedback error={task.error} notice={task.notice} />
         <form onSubmit={submit}>
           <fieldset disabled={task.busy}>
             <label className="field">昵称<input name="displayName" autoComplete="nickname" defaultValue={player.displayName} maxLength={limits.name} required /></label>
-            {isAccount && <label className="check-field"><input name="resultsPublic" type="checkbox" defaultChecked={player.resultsPublic} />允许其他人查看我的战绩</label>}
+            {isAccount && <div className="account-privacy">
+              <h3>战绩可见性</h3>
+              <label className="switch-field">
+                <input name="resultsPublic" type="checkbox" role="switch" checked={resultsPublic} onChange={(event) => setResultsPublic(event.currentTarget.checked)} aria-describedby="results-privacy-help" />
+                <span>{resultsPublic ? '公开战绩' : '仅自己可见'}</span>
+              </label>
+              <p className="field-help" id="results-privacy-help">保存资料后生效。公开时，其他玩家可通过个人战绩页查看已完成对局。</p>
+            </div>}
             <LoadingButton className="primary" type="submit" pending={task.busy} progress="正在保存资料…">保存资料</LoadingButton>
           </fieldset>
         </form>

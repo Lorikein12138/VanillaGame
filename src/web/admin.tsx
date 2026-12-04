@@ -258,18 +258,22 @@ function ConsoleManager({ section, admin, request, onLogout, logoutError }: {
           <button className="soft-button" type="button" onClick={onLogout}>退出后台</button>
         </div>
       </div>
-      <nav className="console-width console-menu" aria-label="后台分区">
+    </header>
+    <div className="console-width console-workspace">
+      <div className="console-page-heading">
+        <h1 className="console-title">{title}</h1><p>{sectionDescriptions[section]}</p>
+      </div>
+      <nav className="console-menu" aria-label="后台分区">
         {sections.map((entry) => <a key={entry} href={consoleRoutes[entry]} aria-current={entry === section ? 'page' : undefined}>
           {sectionTitles[entry]}
         </a>)}
       </nav>
-    </header>
-    <main className="console-width console-content" ref={main} tabIndex={-1}>
-      <div key={section} className="console-page-heading phase-enter"><h1 className="console-title">{title}</h1><p>{sectionDescriptions[section]}</p></div>
+      <main className="console-content" ref={main} tabIndex={-1}>
       <Feedback error={logoutError} />
       {section === 'games' ? <GameSettings request={request} />
         : <SettingsForm key={section} section={section} admin={admin} request={request} />}
-    </main>
+      </main>
+    </div>
   </>;
 }
 

@@ -14,6 +14,7 @@ type PlayerFixture = {
 type StateFixture = {
   round: number; start: number; current: number; players: PlayerFixture[]; deck: RiskCard[];
   pending: 'bomb' | 'freeze' | 'settle' | null; winner: number | null; lastCard: RiskCard | null; event: string;
+  revealed?: number[];
 };
 
 function round(cards: RiskCard[], players: Partial<PlayerFixture>[] = [{}, {}, {}]): StateFixture {
@@ -166,4 +167,46 @@ test('older recipient-only events retain their original audience', () => {
   assert.deepEqual(view(state, 1).notices, []);
   const next = apply(state, { type: 'draw' });
   assert.deepEqual(view(next, 1).notices, [{ id: 10, kind: 'draw', value: 2, actorId: 'a' }]);
+});
+
+test('new rounds count each public draw once, and hidden cards cannot influence the same public decision', () => {
+  const front: RiskCard[] = [5, 'shield', 9, 'bomb', 5, 9, 'shield', 'shield', 'freeze', 'settle', 3];
+  let state = riskModule.setup(context) as StateFixture;
+  for (const card of front) state.deck.splice(state.deck.indexOf(card), 1);
+  state.deck.push(...[...front].reverse());
+  const gameView = () => view(state, state.current);
+  const publicTable = () => gameView().details as unknown as RiskTable;
+  assert.equal(publicTable().roundStarterId, 'a');
+  assert.deepEqual(publicTable().revealed, Array(16).fill(0));
+  const counts = Array<number>(16).fill(0);
+  const specials = ['bomb', 'freeze', 'settle', 'shield'];
+  for (const card of front) {
+    const before = gameView();
+    const reversed = view({ ...state, deck: [...state.deck].reverse() }, state.current);
+    assert.deepEqual(reversed, before);
+    const actor = seats[state.current];
+    assert.deepEqual(riskModule.automation!.choose(before, actor, context, 'bot'),
+      riskModule.automation!.choose(reversed, actor, context, 'bot'));
+
+    state = apply(state, { type: 'draw' });
+    counts[typeof card === 'number' ? card - 1 : 12 + specials.indexOf(card)]++;
+    assert.deepEqual(publicTable().revealed, counts);
+    assert.equal(counts.reduce((total, n) => total + n, publicTable().remaining), 94);
+    if (state.pending) {
+      state = state.pending === 'freeze' ? apply(state, { type: 'timeout' }, 'timeout')
+        : apply(state, gameView().actions[0].move);
+      assert.deepEqual(publicTable().revealed, counts);
+    }
+  }
+  const legacy = { ...state };
+  delete legacy.revealed;
+  const originalLegacy = view(legacy, legacy.current);
+  const differentDeck = view({ ...legacy, deck: legacy.deck.map(() => 'bomb') }, legacy.current);
+  assert.deepEqual(originalLegacy, differentDeck);
+  assert.deepEqual(riskModule.automation!.choose(originalLegacy, seats[legacy.current], context, 'disconnected'),
+    riskModule.automation!.choose(differentDeck, seats[legacy.current], context, 'disconnected'));
+  assert.deepEqual(riskModule.automation!.choose(gameView(), seats[state.current], context, 'timeout'), { type: 'timeout' });
+  const last = apply({ ...legacy, deck: [12] }, { type: 'draw' });
+  assert.equal(last.round, legacy.round + 1);
+  assert.deepEqual((view(last).details as unknown as RiskTable).revealed, Array(16).fill(0));
 });

@@ -110,5 +110,7 @@ export function AuthPage({ view, player, onLogin, modal }: {
       onClick={closeModal}>取消</button></header>
     {form}
   </dialog>;
-  return <Page title={copy.heading} intro={copy.intro}><div className="panel form-panel">{form}</div></Page>;
+  return <Page title={copy.heading} intro={copy.intro}>
+    <section className="form-panel auth-panel" data-auth-view={view} aria-label={copy.heading}>{form}</section>
+  </Page>;
 }

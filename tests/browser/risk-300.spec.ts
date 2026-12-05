@@ -166,8 +166,7 @@ test('a single visitor opens Risk 300, adds AI and draws an illustrated card', a
     await expect(page).toHaveURL(/\/one-more-step\/game\/[A-Z0-9]{16}$/);
     await expect(page.getByRole('navigation', { name: '主要导航' })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: roomName })).toBeVisible();
-    expect(await page.locator('.room-drawer-header h1').evaluate((heading) =>
-      heading.scrollWidth <= heading.clientWidth + 1 && heading.scrollHeight <= heading.clientHeight + 1)).toBe(true);
+    await expect(page.getByRole('heading', { name: roomName })).toHaveText(roomName);
     const opponent = page.locator('.risk-scores strong').filter({ hasText: 'AI 1' });
     await expect(opponent).toBeVisible();
     expect(await opponent.evaluate((name) => name.scrollWidth <= name.clientWidth + 1)).toBe(true);
@@ -437,6 +436,7 @@ test('keeps the legacy eight players and every hand card accessible with public 
     await expect(players.first().getByText('当前行动', { exact: true })).toBeVisible();
     const targets = actions.getByRole('button', { name: /^选择 / });
     await expect(targets).toHaveCount(7);
+    await targets.first().scrollIntoViewIfNeeded();
     await expect(targets.first()).toBeInViewport({ ratio: 1 });
     for (const target of await targets.all()) expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await targets.evaluateAll((buttons) => buttons.map((button) =>
@@ -456,11 +456,17 @@ test('keeps the legacy eight players and every hand card accessible with public 
       expect(bounds.width).toBeGreaterThanOrEqual(40);
       expect(bounds.width / bounds.height).toBeCloseTo(2 / 3, 1);
     }
-    expect(await hand.evaluate((row) => [row.scrollWidth - row.clientWidth, row.scrollHeight - row.clientHeight])).toEqual([0, 0]);
-    await cards.last().evaluate((card) => card.scrollIntoView({ block: 'center' }));
+    expect(await hand.evaluate((row) => row.scrollHeight - row.clientHeight)).toBeLessThanOrEqual(1);
+    if (viewport.width < 400) {
+      expect(await hand.evaluate((row) => row.scrollWidth)).toBeGreaterThan((await hand.boundingBox())!.width);
+      await hand.focus();
+      await page.keyboard.press('ArrowRight');
+      await expect.poll(() => hand.evaluate((row) => row.scrollLeft)).toBeGreaterThan(0);
+    }
+    await cards.last().scrollIntoViewIfNeeded();
     await expect(cards.last()).toBeInViewport({ ratio: 1 });
-    await players.last().evaluate((player) => player.scrollIntoView({ block: 'center' }));
-    await expect(players.last()).toBeInViewport({ ratio: 1 });
+    await targets.last().scrollIntoViewIfNeeded();
+    await expect(targets.last()).toBeInViewport({ ratio: 1 });
     const documentWidth = () => page.evaluate(() => document.documentElement.scrollWidth);
     expect(await documentWidth()).toBe(viewport.width);
 
@@ -511,15 +517,15 @@ test('keeps the legacy eight players and every hand card accessible with public 
     await details.getByRole('button', { name: '关闭', exact: true }).click();
 
     if (viewport.width === 320) {
-      await page.setViewportSize({ width: 320, height: 516 });
+      await page.setViewportSize({ width: 320, height: 355 });
       const pilesBounds = (await canvas.locator('.risk-piles').boundingBox())!;
       const handBounds = (await hand.boundingBox())!;
       expect(pilesBounds.y + pilesBounds.height).toBeLessThan(handBounds.y);
       expect(await documentWidth()).toBe(320);
-      expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(516);
-      await cards.last().scrollIntoViewIfNeeded();
+      expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(355);
+      await cards.last().evaluate((card) => card.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }));
       await expect(cards.last()).toBeInViewport({ ratio: 1 });
-      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+      expect(await page.locator('.room-workspace').evaluate((workspace) => workspace.scrollTop)).toBeGreaterThan(0);
     }
     await actions.getByRole('button', { name: /选择 AI 7/ }).click();
     await expect(table.getByRole('region', { name: '回合状态' })).toContainText('对8 号位使用冰冻卡');

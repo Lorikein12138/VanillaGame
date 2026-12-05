@@ -11,10 +11,19 @@ type NoticeQueue = {
 };
 
 const Context = createContext<NoticeQueue | null>(null);
-const TableNoticeContext = createContext<ReactNode>(null);
+const TableNoticeContext = createContext<{ notices: Notice[]; remove(id: number): void } | null>(null);
 
-export function TableNotices() {
-  return useContext(TableNoticeContext);
+export function TableNotices({ compact = false }: { compact?: boolean }) {
+  const table = useContext(TableNoticeContext);
+  const [focused, setFocused] = useState(false);
+  if (!table || (!table.notices.length && !focused)) return null;
+  const notices = compact ? table.notices.toReversed() : table.notices;
+  return <div className="table-notices" role={compact ? 'region' : undefined} aria-label={compact ? '牌桌通知' : undefined}
+    tabIndex={compact ? (notices.length ? 0 : -1) : undefined} aria-hidden={compact ? undefined : true}
+    onFocus={compact ? () => setFocused(true) : undefined} onBlur={compact ? () => setFocused(false) : undefined}>
+    {notices.map((notice) => <VisibleNotice key={notice.id} notice={notice} remove={table.remove} />)}
+    {!notices.length && <p className="table-notices-empty">暂无通知</p>}
+  </div>;
 }
 
 function VisibleNotice({ notice, remove }: { notice: Notice; remove(id: number): void }) {
@@ -132,9 +141,7 @@ export function NoticeProvider({ children, scope }: { children: ReactNode; scope
   }, [scope, push, cancel]);
 
   return <Context.Provider value={notices}>
-    <TableNoticeContext.Provider value={table.length > 0 ? <div className="table-notices" aria-hidden="true">
-      {table.map((notice) => <VisibleNotice key={notice.id} notice={notice} remove={remove} />)}
-    </div> : null}>
+    <TableNoticeContext.Provider value={{ notices: table, remove }}>
       {children}
     </TableNoticeContext.Provider>
     {createPortal(<>

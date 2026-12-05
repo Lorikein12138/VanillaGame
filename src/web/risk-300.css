@@ -1,43 +1,58 @@
 .room-workspace[data-fixed-table='true'] {
-  width: min(100% - 2 * var(--content-gutter), var(--content-width));
-  min-height: 0;
-  margin: clamp(12px, 3vw, 36px) auto var(--space-10);
-  padding: clamp(12px, 2vw, 28px);
-  gap: var(--space-4);
-  grid-template-columns: minmax(0, 1fr);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--panel-radius);
-  background: #efe3d2;
-  box-shadow: var(--shadow-surface);
+  --risk-hand-height: 124px;
+  --risk-card-width: 52px;
+  --risk-pile-width: clamp(66px, 14dvh, 112px);
 }
-.room-workspace[data-fixed-table='true'] > .game-match-panel {
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-.room-workspace[data-fixed-table='true']:has(+ .table-notices) { margin-block-end: var(--space-3); }
 .risk-table {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 0;
+  grid-template: "field" minmax(0, 1fr) "hand" var(--risk-hand-height) "action" auto / minmax(0, 1fr);
   min-width: 0;
-  gap: var(--space-3);
+  min-height: 0;
+  gap: var(--risk-gap);
 }
-.risk-center { display: grid; align-content: start; min-width: 0; gap: var(--space-4); }
+.risk-field {
+  display: grid;
+  grid-area: field;
+  grid-template: "round" auto "piles" auto "seats" minmax(0, 1fr) / minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  gap: var(--risk-gap);
+}
+.risk-field:has(> .table-notices) {
+  grid-template: "round" auto "piles" auto "seats" minmax(0, 1fr) "notices" auto / minmax(0, 1fr);
+}
+.risk-field > .table-notices {
+  grid-area: notices;
+  width: min(100%, 42rem);
+  max-height: clamp(44px, 12dvh, 116px);
+  margin: 0;
+  padding: 2px;
+  justify-self: center;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: .88rem;
+}
+.table-notices-empty { padding: var(--space-2) var(--space-3); color: var(--color-muted); }
 .risk-round {
   display: grid;
+  grid-area: round;
   grid-template-areas: "round clock" "instruction clock" "event event";
+  grid-template-rows: auto minmax(1.3em, auto) minmax(1.3em, auto);
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 2px var(--space-3);
-  padding: 0 0 var(--space-3);
+  gap: 0 var(--space-2);
+  min-width: 0;
+  padding-block-end: var(--space-1);
   border-bottom: 1px solid var(--color-divider);
+  line-height: 1.3;
 }
 .risk-round-heading { display: contents; }
 .risk-round h2 { grid-area: round; margin: 0; font-size: clamp(1.2rem, 3vw, 1.55rem); }
 .risk-round .risk-clock { grid-area: clock; }
-.risk-round strong { grid-area: instruction; color: var(--color-ink); overflow-wrap: anywhere; }
-.risk-round p { grid-area: event; color: var(--color-muted); font-size: .84rem; overflow-wrap: anywhere; }
+.risk-round strong, .risk-round p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.risk-round strong { grid-area: instruction; color: var(--color-ink); }
+.risk-round p { grid-area: event; color: var(--color-muted); font-size: .84rem; }
 .risk-clock {
   --clock-fill: var(--color-accent);
   display: grid;
@@ -64,13 +79,13 @@
 .risk-clock progress::-moz-progress-bar { background: var(--clock-fill); border-radius: 999px; }
 .risk-clock[data-urgent='true'] { --clock-fill: var(--color-danger); }
 .risk-clock[data-urgent='true'] b { color: var(--color-danger); }
-.risk-board { display: grid; min-width: 0; gap: var(--space-3); }
+.risk-board { display: grid; grid-area: piles; align-items: start; min-width: 0; min-height: 0; }
 .risk-piles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%, 320px); justify-self: center; gap: var(--space-3); }
 .risk-pile { display: grid; min-width: 0; align-content: start; justify-items: center; text-align: center; gap: var(--space-2); }
 .risk-pile > span { min-width: 0; max-width: 100%; color: var(--color-muted); font-size: .82rem; line-height: 1.3; overflow-wrap: anywhere; }
 .risk-deck, .risk-face-up {
   display: grid;
-  inline-size: clamp(66px, 18vw, 92px);
+  inline-size: var(--risk-pile-width);
   aspect-ratio: 2 / 3;
   overflow: hidden;
   place-items: center;
@@ -81,28 +96,36 @@
 .risk-deck { box-shadow: 0 2px 0 var(--color-paper), 0 3px 0 var(--color-field-border), 0 5px 0 var(--color-divider); }
 .risk-deck img { width: 100%; height: 100%; object-fit: cover; }
 .risk-empty-card { color: var(--color-muted); font-size: .85rem; }
-.risk-action-slot { position: relative; width: min(100%, 480px); justify-self: center; }
-.risk-actions {
+.risk-action-slot {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-area: action;
+  grid-template-rows: minmax(44px, auto) 48px;
+  width: min(100%, 480px);
+  justify-self: center;
+  gap: var(--space-1);
+}
+.risk-action-status { grid-row: 2; min-width: 0; }
+.risk-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   gap: var(--space-2);
 }
-.risk-actions button { width: 100%; min-width: 0; min-height: 44px; padding: 5px var(--space-2); line-height: 1.25; overflow-wrap: anywhere; }
-.risk-actions > button:only-child { grid-column: 1 / -1; }
+.risk-actions button { min-width: clamp(72px, 30vw, 104px); min-height: 44px; padding: 5px var(--space-3); line-height: 1.25; }
 .risk-settle { white-space: nowrap; }
-.risk-target-instruction { display: grid; min-height: 44px; place-items: center; padding-inline: var(--space-2); border-radius: var(--control-radius); background: var(--color-surface); color: var(--color-accent-hover); font-weight: 650; text-align: center; }
-.risk-board .match-command-status {
-  z-index: 4;
+.risk-target-instruction { display: grid; min-height: 44px; justify-self: center; place-items: center; padding-inline: var(--space-3); border-radius: var(--control-radius); background: var(--color-surface); color: var(--color-accent-hover); font-weight: 650; text-align: center; }
+.risk-action-slot .match-command-status {
+  flex-wrap: nowrap;
   justify-content: center;
-  padding: var(--space-1) var(--space-2);
+  height: 100%;
+  padding-inline: var(--space-2);
   border: 1px solid var(--color-field-border);
   border-radius: var(--control-radius);
   background: var(--color-table);
-  box-shadow: var(--shadow-surface);
 }
-.risk-board .match-command-error { font-size: .84rem; }
-.risk-board .match-command-status .loading-text { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
-.risk-action-slot > .match-command-status { position: absolute; inset: calc(-1 * var(--space-1)) 0; padding-block: 0; }
+.risk-action-slot .match-command-error { max-height: 100%; overflow: auto; font-size: .84rem; }
+.risk-action-slot .match-command-status .loading-text { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+.risk-action-slot .match-retry { flex: none; min-height: 44px; min-width: 44px; padding-inline: var(--space-2); }
 
 .risk-motion { position: fixed; inset: 0; z-index: 3; overflow: hidden; pointer-events: none; }
 .risk-motion-flight, .risk-motion-mark, .risk-motion-reveal { position: absolute; }
@@ -207,6 +230,22 @@
   gap: var(--space-1);
   min-width: 0;
 }
+.risk-table > .risk-hand-seat {
+  grid-area: hand;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+  gap: var(--space-1);
+  padding: var(--space-2);
+}
+.risk-table > .risk-hand-seat .risk-hand {
+  flex-wrap: nowrap;
+  justify-content: safe center;
+  align-items: start;
+  padding: 1px;
+  overflow: auto hidden;
+  overscroll-behavior-inline: contain;
+}
+.risk-table > .risk-hand-seat .risk-card { width: var(--risk-card-width); }
 .risk-card {
   position: relative;
   container-type: inline-size;
@@ -277,17 +316,25 @@
 }
 .risk-card-corner { position: absolute; inset: 8% auto auto 9%; font: 700 clamp(.62rem, 21cqi, 1rem)/1 var(--font-display); }
 .risk-card-corner:last-child { inset: auto 9% 8% auto; rotate: 180deg; }
-.risk-seating { min-width: 0; }
+.risk-seating { display: grid; grid-area: seats; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+.risk-scroll-hint { grid-column: 1 / -1; grid-row: 1; padding-inline: 5px; color: var(--color-muted); font-size: .74rem; line-height: 1.25; }
 .risk-scores {
   display: grid;
+  grid-row: 2;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-content: start;
   min-width: 0;
   gap: var(--space-2);
   list-style: none;
-  padding: 0;
+  padding: 5px;
   margin: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
+.risk-scores:focus-visible,
+.risk-hand:focus-visible,
+.risk-field > .table-notices:focus-visible { outline-offset: -2px; }
 .risk-scores > li {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr) 44px;
@@ -303,13 +350,13 @@
   background: var(--color-surface);
 }
 .risk-scores li[data-current='true'] { border-color: var(--color-accent); background: #f6e5d6; }
-.risk-target { grid-column: 1 / -1; width: 100%; padding-inline: var(--space-1); border-color: transparent; background: color-mix(in srgb, var(--color-accent) 9%, var(--color-surface)); color: var(--color-accent-hover); }
+.risk-target { grid-column: 1 / -1; justify-self: end; min-height: 44px; min-width: 64px; padding-inline: var(--space-2); border-color: transparent; background: color-mix(in srgb, var(--color-accent) 9%, var(--color-surface)); color: var(--color-accent-hover); }
 @media (hover: hover) {
   .risk-target:hover:not(:disabled) { border-color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 15%, var(--color-surface)); color: var(--color-accent-hover); }
 }
 .risk-scores .seat-number { grid-area: seat; margin: 0; min-width: 26px; min-height: 26px; font-size: .83rem; }
 .risk-player-heading { grid-area: player; display: grid; min-width: 0; line-height: 1.25; }
-.risk-player-heading strong { line-height: 1.4; overflow-wrap: anywhere; }
+.risk-player-heading strong { overflow: hidden; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
 .risk-player-tags { grid-column: 1 / -1; display: flex; flex-wrap: wrap; min-width: 0; gap: 3px; }
 .risk-player-tag {
   display: inline-block;
@@ -387,47 +434,109 @@
 .risk-room-details[popover] > .soft-button { margin-block-start: var(--space-3); }
 
 @media (min-width: 1024px) {
-  .room-workspace[data-fixed-table='true'] { max-width: 1000px; }
-  .risk-table {
-    width: min(100%, 932px);
-    margin-inline: auto;
-    grid-template-columns: minmax(155px, 190px) minmax(0, 1fr) minmax(155px, 190px);
-    grid-template-rows: auto 1fr;
-    align-items: start;
-    gap: var(--space-3) var(--space-4);
+  .room-workspace[data-fixed-table='true'] { --risk-pile-width: clamp(85px, 16dvh, 138px); }
+  .risk-field {
+    grid-template: "round round round" auto "seats piles side" minmax(0, 1fr) /
+      minmax(180px, 220px) minmax(0, 1fr) minmax(180px, 220px);
   }
-  .risk-center { grid-area: 1 / 2; }
-  .risk-table > .risk-hand-seat { grid-area: 2 / 2; }
+  .risk-field:has(> .table-notices) {
+    grid-template: "round round round" auto "seats piles side" minmax(0, 1fr) "notices notices notices" auto /
+      minmax(180px, 220px) minmax(0, 1fr) minmax(180px, 220px);
+  }
+  .risk-round { width: min(100%, 42rem); justify-self: center; }
+  .risk-board { z-index: 1; padding-block-start: 10dvh; pointer-events: none; }
+  .risk-table > .risk-hand-seat { width: min(100%, 780px); justify-self: center; }
   .risk-seating {
-    display: grid;
     grid-column: 1 / -1;
-    grid-row: 1 / span 2;
+    grid-row: 2;
     grid-template-columns: subgrid;
-    pointer-events: none;
   }
   .risk-scores { grid-column: 1 / -1; grid-template-columns: subgrid; }
-  .risk-scores > li { grid-column: 1; grid-row: var(--risk-row); pointer-events: auto; }
+  .risk-scores > li { grid-column: 1; grid-row: var(--risk-row); }
   .risk-scores > li[data-rail='end'] { grid-column: 3; }
-  .risk-preview { pointer-events: auto; }
 }
-@media (min-width: 740px) and (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) {
-  .risk-table { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start; }
-  .risk-table > .risk-hand-seat { grid-column: 1 / -1; }
+
+@media (min-width: 1024px) and (min-height: 700px) {
+  .room-workspace[data-fixed-table='true'] {
+    --risk-card-width: 48px;
+    --risk-hand-height: 110px;
+  }
+  .risk-table { max-height: 640px; margin-block: auto; }
+  .risk-table > .risk-hand-seat { max-width: 720px; padding-block: var(--space-1); }
+}
+
+@media (min-width: 680px) {
+  .risk-action-slot {
+    grid-template: "side move command" 48px / minmax(0, 1fr) minmax(220px, 420px) minmax(0, 1fr);
+    width: 100%;
+  }
+  .risk-action-slot > :is(.risk-actions, .risk-target-instruction) { grid-area: move; }
+  .risk-action-status { grid-area: command; }
 }
 @media (max-width: 767px) {
-  .room-workspace[data-fixed-table='true'] { width: min(100% - 16px, var(--content-width)); margin-top: 8px; }
-  .risk-center { gap: var(--space-3); }
+  .room-workspace[data-fixed-table='true'] {
+    --risk-pile-width: clamp(54px, 10dvh, 84px);
+    --risk-hand-height: 113px;
+    --risk-card-width: 44px;
+  }
   .risk-round { font-size: .92rem; }
   .risk-scores > li { padding: var(--space-1); }
   .risk-hand-seat { padding: var(--space-2); }
   .risk-piles { gap: var(--space-2); }
 }
+@media (max-height: 630px) {
+  .room-workspace[data-fixed-table='true'] {
+    --risk-pile-width: 45px;
+    --risk-hand-height: 100px;
+    --risk-card-width: 40px;
+  }
+  .risk-pile { gap: var(--space-1); }
+  .risk-field > .table-notices { max-height: 44px; }
+  .risk-table > .risk-hand-seat { padding: var(--space-1) var(--space-2); }
+  .risk-pile .risk-empty-card { font-size: .72rem; }
+}
+@media (min-width: 541px) and (max-height: 500px) and (orientation: landscape) {
+  .risk-field {
+    grid-template: "round seats" auto "piles seats" minmax(0, 1fr) / minmax(0, 2fr) minmax(0, 3fr);
+  }
+  .risk-field:has(> .table-notices) {
+    grid-template: "round seats" auto "piles seats" minmax(0, 1fr) "piles notices" auto / minmax(0, 2fr) minmax(0, 3fr);
+  }
+  .risk-field > .table-notices { width: 100%; }
+  .risk-round { font-size: .90rem; }
+  .risk-round h2 { font-size: 1.2rem; }
+  .risk-seating { grid-area: seats; grid-template-columns: minmax(0, 1fr); }
+  .risk-board { padding-block-start: 0; }
+  .risk-scores { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .risk-scores > li { grid-column: auto; grid-row: auto; }
+  .risk-action-slot { grid-template: "move command" 48px / minmax(0, 1fr) minmax(0, 1fr); }
+  .risk-action-slot > :is(.risk-actions, .risk-target-instruction) { grid-area: move; }
+  .risk-action-status { grid-area: command; }
+}
+@media (max-width: 349px), (max-height: 500px) and (orientation: landscape) {
+  .risk-pile { grid-template-columns: auto minmax(0, 1fr); align-items: center; justify-items: start; text-align: start; }
+}
 @media (max-width: 349px) {
-  .risk-scores > li { grid-template-columns: 24px minmax(0, 1fr) 44px; column-gap: 2px; }
-  .risk-scores > li:is([data-own], [data-wide-name]) { grid-template-areas: "seat player player" "tags tags cards"; grid-template-rows: auto auto; }
-  .risk-scores > li:is([data-own], [data-wide-name]) .risk-player-tags { grid-area: tags; }
+  .risk-scores { gap: var(--space-1); }
+  .risk-scores > li {
+    grid-template-columns: 24px minmax(0, 1fr) 44px;
+    grid-template-areas: "seat player player" "tags tags cards";
+    grid-template-rows: auto minmax(44px, auto);
+    column-gap: 2px;
+  }
+  .risk-scores .risk-player-tags { grid-area: tags; }
+  .risk-scores > li:has(.risk-target) { grid-template-areas: "seat player player" "target target cards" "tags tags tags"; grid-template-rows: auto 44px auto; }
+  .risk-scores > li:has(.risk-target) .risk-target { grid-area: target; justify-self: start; }
   .risk-scores .seat-number { min-width: 23px; min-height: 23px; }
   .risk-player-heading { font-size: .9rem; }
   .risk-seat-score { font-size: .74rem; white-space: nowrap; }
   .risk-player-tag { font-size: .69rem; }
+}
+@media (max-height: 355px), (max-width: 285px), (max-width: 540px) and (max-height: 530px) {
+  .room-workspace[data-fixed-table='true'] > .game-match-panel { min-height: 394px; }
+  .room-workspace[data-fixed-table='true']:has(.table-notices) > .game-match-panel { min-height: 438px; }
+}
+@media (max-width: 540px) and (max-height: 630px) {
+  .room-workspace[data-fixed-table='true']:has(> .room-connection) > .game-match-panel { min-height: 432px; }
+  .room-workspace[data-fixed-table='true']:has(> .room-connection):has(.table-notices) > .game-match-panel { min-height: 480px; }
 }

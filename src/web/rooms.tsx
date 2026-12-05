@@ -443,7 +443,7 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
 
   const workspace = <div className="room-workspace phase-enter" data-fixed-table={showGameInformation || undefined} data-phase="playing">
     <header className="room-drawer-header">
-      <h1 id="room-title" tabIndex={-1}>{title}</h1>
+      <h1 id="room-title" tabIndex={-1} title={showGameInformation ? title : undefined}>{title}</h1>
       {!ended && <div className="room-actions">
         {showGameInformation ? <>
           <button className="soft-button" type="button" aria-haspopup="dialog" popoverTarget="game-room-details">房间信息</button>
@@ -452,8 +452,10 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
         {match?.status === 'active' && <GameExit room={room} update={returnToRoom} isCurrent={isCurrent} />}
       </div>}
     </header>
-    {reconnecting && <p className="room-connection" role="status">连接中断，正在重连…</p>}
-    {error && <div className="room-connection"><p role="alert">{error}</p><button className="soft-button" type="button" onClick={retry}>重新连接</button></div>}
+    {(reconnecting || error) && <div className="room-connection">
+      {reconnecting && <p role="status">连接中断，正在重连…</p>}
+      {error && <><p role="alert">{error}</p><button className="soft-button" type="button" onClick={retry}>重新连接</button></>}
+    </div>}
     <Feedback error={task.error} />
     {match && <MatchPanel key={match.id} room={room} match={match}
       receivedAt={room.receivedAt} update={update} motion={motion} />}
@@ -482,7 +484,7 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
     </aside>}
     {ended && <MatchEnded key={`ending:${ended.id}`} room={room} match={ended} update={returnToRoom} reopen={reopen} isCurrent={isCurrent} />}
   </div>;
-  return <>{workspace}{match && <TableNotices />}</>;
+  return <>{workspace}{match && !showGameInformation && <TableNotices />}</>;
 }
 
 function GameExit({ room, update, isCurrent }: { room: RoomView; update(snapshot: RoomView): void; isCurrent(): boolean }) {

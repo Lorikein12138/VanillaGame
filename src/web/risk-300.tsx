@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { riskDecisionSeconds, riskGoal, riskSpecials } from '../shared/risk-300.ts';
 import type { RiskCard, RiskSeat, RiskTable } from '../shared/risk-300.ts';
 import type { MatchDecision } from '../shared/platform.ts';
 import type { GamePanelProps } from './matches.tsx';
+import { TableNotices } from './notices.tsx';
 import { RiskMotion } from './risk-motion.tsx';
 import type { RiskMotionBatch } from './risk-notices.ts';
 import bomb from './assets/tabletop/bomb.webp';
@@ -95,7 +96,7 @@ export function RiskRound(props: GamePanelProps) {
       {decision && <Clock key={`${decision.actorId}:${decision.deadline}`} decision={decision} receivedAt={receivedAt} />}
     </div>
     {!targetInstruction && <strong role="status" title={instruction}>{instruction}</strong>}
-    {table.event && <p>{table.event}</p>}
+    {table.event && <p title={table.event}>{table.event}</p>}
   </section>;
 }
 
@@ -113,6 +114,9 @@ function RiskScores({ view, room, active, submit, busy, targetInstruction }: Gam
   const table = view.details as unknown as RiskTable;
   const members = new Map(riskMembers(room).map((member) => [member.id, member]));
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [scrollable, setScrollable] = useState(false);
+  const scores = useRef<HTMLUListElement>(null);
+  const scrollHint = useId();
   const popup = useRef<HTMLElement>(null);
   const timer = useRef<number>(undefined);
   const suppressFocus = useRef(false);
@@ -194,17 +198,30 @@ function RiskScores({ view, room, active, submit, busy, targetInstruction }: Gam
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const seatsPerRail = Math.ceil(room.capacity / 2);
+  useLayoutEffect(() => {
+    const list = scores.current;
+    const seating = list?.parentElement;
+    if (!list || !seating) return;
+    // Compare with the whole seat area so showing the hint cannot itself keep it visible.
+    const update = () => setScrollable(list.scrollHeight > seating.clientHeight + 1);
+    const resize = new ResizeObserver(update);
+    resize.observe(seating);
+    list.querySelectorAll('li').forEach((seat) => resize.observe(seat));
+    update();
+    return () => resize.disconnect();
+  }, [table.seats.length, targetInstruction]);
+
+  const seatsPerRail = Math.ceil(table.seats.length / 2);
   return <div className="risk-seating" role={targetInstruction ? 'group' : undefined} aria-label={targetInstruction}>
-    <ul className="risk-scores" aria-label="座位与累计分" role="list">
+    <p id={scrollHint} className="risk-scroll-hint" hidden={!scrollable}>↕ 滚动查看座位</p>
+    <ul ref={scores} className="risk-scores" aria-label="座位与累计分" aria-describedby={scrollable ? scrollHint : undefined} role="list" tabIndex={0}>
     {table.seats.map((seat, index) => {
       const member = members.get(seat.id);
       const own = seat.id === room.viewerId;
       const name = member?.name ?? '玩家';
-      const wideName = Array.from(name).length > 8;
       const current = active && seat.id === table.actorId;
       const seatNumber = member?.seat ?? index + 1;
-      const farRail = seatNumber > seatsPerRail;
+      const farRail = index >= seatsPerRail;
       const cardCount = seat.numbers.length + Number(seat.shield);
       const target = view.actions.find(({ id }) => id === `target:${seat.id}`);
       const flags = [
@@ -218,9 +235,8 @@ function RiskScores({ view, room, active, submit, busy, targetInstruction }: Gam
           ? { label: member.aiControlled ? '离线 · AI 接管' : '离线', tone: 'frozen' } : null,
         member?.id === room.hostId ? { label: '房主', tone: 'neutral' } : null,
       ];
-      return <li key={seat.id} data-risk-seat={seat.id} data-current={current} data-own={own || undefined}
-        data-wide-name={wideName || undefined} data-rail={farRail ? 'end' : 'start'}
-        style={{ '--risk-row': farRail ? seatNumber - seatsPerRail : seatNumber } as CSSProperties}
+      return <li key={seat.id} data-risk-seat={seat.id} data-current={current} data-rail={farRail ? 'end' : 'start'}
+        style={{ '--risk-row': index % seatsPerRail + 1 } as CSSProperties}
         onPointerEnter={(event) => { if (event.pointerType === 'mouse' && preview?.seatId === seat.id) clearPreviewTimer(); }}
         onPointerLeave={(event) => { if (event.pointerType === 'mouse' && preview?.seatId === seat.id) deferClose(seat.id); }}>
         <span className="seat-number" aria-label={`${member?.seat ?? '未知'} 号座`}>{member?.seat ?? '—'}</span>
@@ -260,7 +276,7 @@ function Hand({ seat, name, own = false }: { seat: RiskSeat; name: string; own?:
       <h3>{name}</h3>
       <span>{own && `累计 ${seat.score} 分 · `}{cardCount} 张{seat.status === 'active' && ` · 可结算 ${seat.potential + seat.bonus} 分`}</span>
     </header>
-    {cardCount > 0 ? <div className="risk-hand" role="region" aria-label={own ? '我的牌' : '牌面'}>
+    {cardCount > 0 ? <div className="risk-hand" role="region" aria-label={own ? '我的牌' : '牌面'} tabIndex={own ? 0 : undefined}>
       {seat.numbers.map((number) => <RiskCardFace key={number} value={number} />)}
       {seat.shield && <RiskCardFace value="shield" />}
     </div> : <p className="risk-hand-empty">暂无手牌</p>}
@@ -282,9 +298,9 @@ export function RiskPresentation({ motion, commandStatus, ...props }: GamePanelP
   return <div className="risk-table" ref={board}>
     <RiskMotion batch={motion} board={board} table={table} viewerId={room.viewerId} back={cardBack}
       face={(value) => <RiskCardFace large value={value} />} />
-    <div className="risk-center">
+    <div className="risk-field">
       <RiskRound {...props} />
-      <section className="risk-board" aria-label="行动区">
+      <section className="risk-board" aria-label="牌堆">
         <div className="risk-piles">
           <div className="risk-pile" role="group" aria-label="剩余牌堆">
             <div className="risk-deck"><img src={cardBack} alt="" /></div>
@@ -297,17 +313,18 @@ export function RiskPresentation({ motion, commandStatus, ...props }: GamePanelP
             {lastDrawer?.name ? <span>翻牌者 <span className="risk-last-drawer">{lastDrawer.name}</span></span> : <span>最近翻牌</span>}
           </div>
         </div>
-        {draw || settle || targetInstruction ? <div className="risk-action-slot">
-          {targetInstruction ? <p className="risk-target-instruction" role="status" aria-hidden={Boolean(commandStatus) || undefined}>轮到你 · {targetInstruction}</p>
-            : <div className="risk-actions" aria-label="本轮动作" role="group">
-              {draw && <button type="button" className="primary" disabled={busy} onClick={() => submit(draw.move)}>抽一张</button>}
-              {settle && <button type="button" className="soft-button risk-settle" disabled={busy} onClick={() => submit(settle.move)}>结算</button>}
-            </div>}
-          {commandStatus}
-        </div> : commandStatus}
       </section>
+      <RiskScores {...props} targetInstruction={targetInstruction} />
+      <TableNotices compact />
     </div>
-    <RiskScores {...props} targetInstruction={targetInstruction} />
     {current && <Hand name="我的手牌" seat={current} own />}
+    <section className="risk-action-slot" aria-label="行动区">
+      {targetInstruction ? <p className="risk-target-instruction" role="status" aria-hidden={Boolean(commandStatus) || undefined}>轮到你 · {targetInstruction}</p>
+        : (draw || settle) && <div className="risk-actions" aria-label="本轮动作" role="group">
+          {draw && <button type="button" className="primary" disabled={busy} onClick={() => submit(draw.move)}>抽一张</button>}
+          {settle && <button type="button" className="soft-button risk-settle" disabled={busy} onClick={() => submit(settle.move)}>结算</button>}
+        </div>}
+      <div className="risk-action-status">{commandStatus}</div>
+    </section>
   </div>;
 }

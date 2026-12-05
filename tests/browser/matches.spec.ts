@@ -102,7 +102,11 @@ test('plays from two personalized sessions, retries and keeps guest results with
     await expect(ending(friend)).toContainText('你的结果胜利');
     await expect(friend.locator('#game-table')).toBeVisible();
     const oldTab = await page.context().newPage();
-    await oldTab.goto(page.url());
+    await oldTab.goto(new URL('/matches', page.url()).href);
+    const myRooms = oldTab.getByRole('region', { name: '我的房间' });
+    await expect(myRooms.getByText('待查看结算', { exact: true })).toBeVisible();
+    await expect(myRooms.getByRole('link', { name: '返回对局' })).toHaveCount(0);
+    await myRooms.getByRole('link', { name: '查看结算' }).click();
     await expect(ending(oldTab)).toContainText('你的结果落败');
 
     await page.getByRole('button', { name: '退出游戏' }).click();

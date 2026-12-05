@@ -23,9 +23,14 @@ function cardFrom({ kind, value }: GameNotice): RiskCard | undefined {
 }
 
 function bounds(element?: Element | null) {
-  const rect = element?.getBoundingClientRect();
-  return rect && rect.width && rect.height && rect.bottom > 0 && rect.right > 0
-    && rect.top < window.innerHeight && rect.left < window.innerWidth ? rect : undefined;
+  if (!element) return;
+  const rect = element.getBoundingClientRect();
+  if (!rect.width || !rect.height || rect.bottom <= 0 || rect.right <= 0
+    || rect.top >= window.innerHeight || rect.left >= window.innerWidth) return;
+  const scrollArea = element.closest('.risk-hand, .risk-scores')?.getBoundingClientRect();
+  if (scrollArea && (rect.bottom <= scrollArea.top || rect.top >= scrollArea.bottom
+    || rect.right <= scrollArea.left || rect.left >= scrollArea.right)) return;
+  return rect;
 }
 
 function position(rect: DOMRect): CSSProperties {

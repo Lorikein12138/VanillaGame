@@ -630,15 +630,18 @@ export function createRoomService(pool: Pool, catalog: GameCatalog) {
     const { rows } = await pool.query<Pick<RoomRow, 'id' | 'number' | 'name' | 'game_id' | 'game_version'> & {
       status: 'waiting' | 'started' | 'finished'; enabled: boolean;
     }>(`SELECT r.id, r.number, r.name, r.game_id, r.game_version,
-        CASE WHEN r.status = 'closed' THEN 'finished' WHEN rm.pending_return THEN 'started' ELSE r.status END AS status, g.enabled
+        CASE WHEN rm.pending_return AND m.finished_at IS NOT NULL THEN 'finished' ELSE r.status END AS status, g.enabled
       FROM room_members rm
       JOIN rooms r ON r.id = rm.room_id
       JOIN game_settings g ON g.game_id = r.game_id
+      LEFT JOIN matches m ON m.room_id = r.id
       WHERE rm.principal_id = $1 AND ($2::uuid IS NULL OR rm.room_id < $2::uuid)
-        AND (r.status IN ('waiting', 'started') OR (r.status = 'closed' AND rm.pending_return AND EXISTS (
-          SELECT 1 FROM matches m WHERE m.room_id = r.id AND m.close_after_finish AND m.finished_at IS NOT NULL
-        ))) AND ${roomNotExpired} AND NOT EXISTS (
-          SELECT 1 FROM matches m WHERE m.room_id = r.id AND m.host_id = $1 AND r.status = 'started' AND m.close_after_finish
+        AND ${roomNotExpired} AND (
+          (r.status = 'waiting' AND NOT rm.pending_return)
+          OR (r.status = 'started' AND m.id IS NOT NULL AND m.finished_at IS NULL AND m.cancelled_at IS NULL
+            AND NOT (m.close_after_finish AND m.host_id = rm.principal_id))
+          OR (rm.pending_return AND m.finished_at IS NOT NULL AND m.seat_results ? rm.principal_id::text
+            AND (r.status <> 'closed' OR m.close_after_finish))
         )
       ORDER BY rm.room_id DESC
       LIMIT $3`, [actorId, cursor, pageSize + 1]);

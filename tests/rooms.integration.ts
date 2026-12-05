@@ -353,6 +353,10 @@ test('the private room list follows seats, exact game availability and stable ke
   assert.equal((await owner.action(privateRoom, { action: 'leave' })).status, 200);
   assert.deepEqual(await list(owner), { viewerId: ownerPlayer.id, rooms: [entry(publicRoom)], nextCursor: null });
 
+  const orphanRoom = await create('private', '缺失对局验收房');
+  await fixture.pool.query("UPDATE rooms SET status = 'started' WHERE id = $1", [orphanRoom.id]);
+  assert.deepEqual((await list(owner)).rooms, [entry(publicRoom)]);
+
   const ids = [publicRoom.id];
   for (let i = 0; i < 43; i++) ids.push((await create('private', `分页房 ${i}`)).id);
   ids.sort().reverse();

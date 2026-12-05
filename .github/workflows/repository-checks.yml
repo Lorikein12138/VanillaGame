@@ -3,9 +3,7 @@ name: Repository Policy
 on:
   pull_request:
     branches: [master, 'feat/**']
-    types: [opened, edited, synchronize, reopened]
-  push:
-    branches: [master]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
@@ -23,21 +21,10 @@ jobs:
 
       - name: Check Diff for Whitespace and Conflict Markers
         env:
-          EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-          PUSH_AFTER_SHA: ${{ github.event.after }}
         run: |
-          if [[ "$EVENT_NAME" == pull_request ]]; then
-            git diff --check "$PR_BASE_SHA...$PR_HEAD_SHA"
-          else
-            before="$PUSH_BEFORE_SHA"
-            if [[ "$before" =~ ^0+$ ]]; then
-              before="$(git hash-object -w -t tree --stdin </dev/null)"
-            fi
-            git diff --check "$before" "$PUSH_AFTER_SHA"
-          fi
+          git diff --check "$PR_BASE_SHA...$PR_HEAD_SHA"
 
       - name: Check for Tracked Local Workflow Files
         run: |

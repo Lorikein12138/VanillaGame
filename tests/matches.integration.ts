@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import type { JsonValue, Player, Results, RoomView, Session } from '../src/shared/platform.ts';
+import type { JsonValue, MyRoomsPage, Player, Results, RoomView, Session } from '../src/shared/platform.ts';
 import { client, expectError } from './fixtures/room-client.ts';
 import { fixtureAdmin, fixtureGame, fixturePlayer, roomFixtureModules, seedFixturePlayer, startRoomFixture } from './fixtures/rooms.ts';
 import { digestToken } from '../src/server/security.ts';
@@ -135,9 +135,16 @@ test('three seats return one at a time, keep their results and start again in th
   }
   const started = await snapshot(owner.action(room, { action: 'start' }));
   const seats = started.members.map(({ id, seat }) => ({ id, seat }));
+  const roomStatusInList = async (actor: typeof owner) => {
+    const response = await actor.request('/me/rooms');
+    assert.equal(response.status, 200);
+    return (await response.json() as MyRoomsPage).rooms.find(({ roomId }) => roomId === room.id)?.status;
+  };
+  assert.equal(await roomStatusInList(visitor), 'active');
   let frame = started;
   for (const actor of [owner, visitor, third]) frame = await snapshot(actor.action(room, move(frame)));
   assert.equal(frame.match?.status, 'finished');
+  assert.equal(await roomStatusInList(visitor), 'finished');
   const stream = third.events(room.id, room.generation, stop.signal);
   assert.equal((await stream.next()).value?.data.match?.status, 'finished');
   const first = await snapshot(exitGame(owner, frame));
@@ -145,6 +152,8 @@ test('three seats return one at a time, keep their results and start again in th
   assert.equal(first.match, undefined);
   assert.deepEqual(first.members.map(({ id, seat }) => ({ id, seat })), seats);
   assert.equal(first.members.filter(({ pendingReturn }) => pendingReturn).length, 2);
+  assert.equal(await roomStatusInList(owner), 'waiting');
+  assert.equal(await roomStatusInList(visitor), 'finished');
   assert.equal((await stream.next()).value?.data.match?.status, 'finished');
   assert.equal((await snapshot(visitor.room(room))).match?.status, 'finished');
   await expectError(owner.action(room, { action: 'start', waitingMatchId: first.waitingMatchId }), 409, 'PLAYERS_RETURNING');

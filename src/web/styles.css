@@ -303,6 +303,88 @@ dialog > header h2 { margin: 0; font-size: 1.5rem; }
 .room-drawer-header :is(.room-actions, .soft-button) { min-height: 44px; }
 .room-drawer-header .room-actions { justify-content: flex-start; gap: var(--space-2); }
 .room-connection { color: var(--color-muted); }
+
+/* The workspace and room controls are visible while the game presentation loads. */
+html:has(.room-workspace[data-fixed-table='true']),
+html:has(.room-workspace[data-fixed-table='true']) body { min-width: 0; }
+.room-workspace[data-fixed-table='true'] {
+  --risk-gap: clamp(8px, 1.35dvh, 16px);
+  --risk-gutter: clamp(10px, 2.3vw, 32px);
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  height: 100dvh;
+  min-height: 0;
+  margin: 0;
+  padding: max(var(--risk-gap), env(safe-area-inset-top)) max(var(--risk-gutter), env(safe-area-inset-right))
+    max(var(--risk-gap), env(safe-area-inset-bottom)) max(var(--risk-gutter), env(safe-area-inset-left));
+  gap: var(--risk-gap);
+  overflow: auto;
+  scroll-padding-block: var(--risk-gap);
+  overscroll-behavior: contain;
+  background: #efe3d2;
+}
+.room-workspace[data-fixed-table='true'] > .game-match-panel {
+  display: flex;
+  flex: 1 0 0px;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.room-workspace[data-fixed-table='true'] > .room-drawer-header {
+  flex: none;
+  flex-wrap: nowrap;
+  padding-block-end: var(--risk-gap);
+}
+.room-workspace[data-fixed-table='true'] .room-drawer-header h1 {
+  flex-basis: auto;
+  overflow: hidden;
+  font-size: clamp(1.1rem, 4.2vw, 1.85rem);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-workspace[data-fixed-table='true'] .room-drawer-header .soft-button {
+  min-width: 44px;
+  padding-inline: clamp(8px, 2.1vw, 16px);
+}
+.room-workspace[data-fixed-table='true'] > .room-connection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  font-size: .86rem;
+}
+.room-workspace[data-fixed-table='true'] > .room-connection p {
+  flex: 1 1 min(8rem, 100%);
+  min-width: 0;
+  max-height: 44px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.room-workspace[data-fixed-table='true'] > .room-connection .soft-button { min-width: 44px; min-height: 44px; }
+@media (min-width: 1024px) {
+  .room-workspace[data-fixed-table='true'] > :is(.room-drawer-header, .room-connection, .game-match-panel) {
+    width: min(100%, 1160px);
+    margin-inline: auto;
+  }
+}
+@media (max-width: 767px) {
+  .room-workspace[data-fixed-table='true'] { --risk-gap: 8px; }
+}
+@media (max-width: 540px) {
+  .room-workspace[data-fixed-table='true'] > .room-drawer-header { display: grid; gap: var(--space-1); }
+}
+@media (max-height: 630px) {
+  .room-workspace[data-fixed-table='true'] { --risk-gap: 6px; }
+}
+
 .room-drawer h2, .match-heading h2, .waiting-layout h2 { margin-block-end: 0; font-size: 1.4rem; }
 .waiting-layout :is(.waiting-share, .room-settings) { display: grid; min-width: 0; gap: var(--space-3); }
 .waiting-invite-link { display: grid; grid-template-columns: minmax(0, 1fr); align-items: end; gap: var(--space-2); }

@@ -441,7 +441,7 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
     </div>
   </Page>;
 
-  return <div className="room-workspace phase-enter" data-fixed-table={showGameInformation || undefined} data-phase="playing">
+  const workspace = <div className="room-workspace phase-enter" data-fixed-table={showGameInformation || undefined} data-phase="playing">
     <header className="room-drawer-header">
       <h1 id="room-title" tabIndex={-1}>{title}</h1>
       {!ended && <div className="room-actions">
@@ -457,7 +457,6 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
     <Feedback error={task.error} />
     {match && <MatchPanel key={match.id} room={room} match={match}
       receivedAt={room.receivedAt} update={update} motion={motion} />}
-    {match && <TableNotices />}
     {showGameInformation && !ended && <div ref={roomDetails} className="risk-room-details" id="game-room-details" popover="auto" role="dialog" aria-label="房间信息">
       <header>
         <h2>房间信息</h2>
@@ -483,6 +482,7 @@ function ConnectedRoom({ id, player, reopen, isCurrent }: { id: string; player: 
     </aside>}
     {ended && <MatchEnded key={`ending:${ended.id}`} room={room} match={ended} update={returnToRoom} reopen={reopen} isCurrent={isCurrent} />}
   </div>;
+  return <>{workspace}{match && <TableNotices />}</>;
 }
 
 function GameExit({ room, update, isCurrent }: { room: RoomView; update(snapshot: RoomView): void; isCurrent(): boolean }) {

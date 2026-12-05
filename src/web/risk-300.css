@@ -16,6 +16,7 @@
   border: 0;
   background: transparent;
 }
+.room-workspace[data-fixed-table='true']:has(+ .table-notices) { margin-block-end: var(--space-3); }
 .risk-table {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

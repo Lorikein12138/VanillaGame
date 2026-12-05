@@ -59,7 +59,7 @@ test('broadcasts public draws and targets to both players, and keeps only the ne
     for (const member of [page, friend]) {
       const batch = member.locator('.table-notices');
       await expect(batch).toContainText(firstMessage);
-      const panel = await member.locator('.risk-table').boundingBox();
+      const panel = await member.locator('.room-workspace').boundingBox();
       const notice = await batch.boundingBox();
       expect(notice!.y).toBeGreaterThanOrEqual(panel!.y + panel!.height);
     }
@@ -80,7 +80,13 @@ test('broadcasts public draws and targets to both players, and keeps only the ne
     await expect(ownToast).toHaveCount(3);
     await expect(ownToast.filter({ hasText: firstMessage })).toHaveCount(0);
     await expect(lastDraw(friend)).toHaveText(hostName!);
+    const tableBounds = () => page.locator('.room-workspace').evaluate(element => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return { x: x + scrollX, y: y + scrollY, width, height };
+    });
+    const withNotices = await tableBounds();
     await expect(ownToast).toHaveCount(0, { timeout: 4800 });
+    expect(await tableBounds()).toEqual(withNotices);
     await friend.reload();
     await expect(friend.getByRole('heading', { name: '通知牌桌' })).toBeVisible();
     await expect(friendToast).toHaveCount(0);
